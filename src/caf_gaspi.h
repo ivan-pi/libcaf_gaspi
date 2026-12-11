@@ -33,6 +33,8 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <vector>
 
 /* The library is built with hidden visibility; only the ABI entry
@@ -92,6 +94,7 @@ struct token_data
      fetch values (e.g. vector subscripts) from there.  */
   bool callback = false;
   gaspi_rank_t callback_rank = 0;   /* Image owning that add_data.  */
+  struct team *team = nullptr;      /* Team the coarray was allocated in.  */
   gfc_descriptor_t *desc = nullptr; /* Descriptor for arrays, or null.  */
 };
 
@@ -100,6 +103,39 @@ to_token (caf_token_t t)
 {
   return static_cast<token_data *> (t);
 }
+
+/* Teams (teams.cc).  A team lists its images' GASPI ranks in image
+   index order.  Image indices in coindexed references, image control
+   statements and collectives are relative to the current team.  */
+struct team
+{
+  team *parent = nullptr;    /* Set by CHANGE TEAM; null for the initial.  */
+  team *formed_in = nullptr; /* Team current at FORM TEAM.  */
+  int number = -1;           /* Team number; -1 for the initial team.  */
+  std::vector<gaspi_rank_t> members;
+  int index = 0; /* 0-based index of this image.  */
+  /* All teams formed by the same FORM TEAM: number -> members.  */
+  std::shared_ptr<const std::map<int, std::vector<gaspi_rank_t>>> siblings;
+  /* Coarrays allocated while this team was current.  */
+  std::vector<token_data *> allocated;
+
+  int
+  size () const
+  {
+    return static_cast<int> (members.size ());
+  }
+};
+
+extern team *current_team;
+team &initial_team ();
+void teams_init ();
+/* Rank of image IMAGE_INDEX (1-based) of T; false if out of range.  */
+bool team_rank (const team &t, int image_index, gaspi_rank_t *rank);
+/* Team selected by a TEAM= or TEAM_NUMBER= specifier (either may be
+   null), or the current team; null if there is no such team.  */
+const team *select_team (const caf_team_t *team_var, const int *team_number);
+/* Synchronise the images of T.  */
+void team_barrier (const team &t);
 
 /* Error handling (error.cc).  */
 [[noreturn]] void fatal (const char *fmt, ...)
@@ -187,6 +223,10 @@ void sync_init ();
 void collectives_init ();
 /* Sum of VALUE over all images; every image must call it.  */
 std::uint64_t sum_u64 (std::uint64_t value);
+/* Barrier and element-wise sum over the images of team T.  */
+void team_allreduce_barrier (const team &t);
+std::vector<std::int64_t> team_sum_i64 (const team &t,
+                                        std::vector<std::int64_t> values);
 void wait_all_queues ();
 void barrier_all ();
 

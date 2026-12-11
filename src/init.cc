@@ -159,6 +159,7 @@ caf_gaspi::start_runtime ()
     state.debug = static_cast<int> (std::strtol (d, nullptr, 10));
   const std::size_t heap = heap_size_from_env ();
   heap_init (heap);
+  teams_init ();
   sync_init ();
   collectives_init ();
   am_init ();
@@ -235,22 +236,6 @@ _gfortran_caf_finalize (void)
   state.finalized = true;
   CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
-}
-
-extern "C" int
-_gfortran_caf_this_image (caf_team_t team)
-{
-  if (team != nullptr)
-    not_implemented ("this_image with a team argument");
-  return static_cast<int> (state.rank) + 1;
-}
-
-extern "C" int
-_gfortran_caf_num_images (caf_team_t team, int32_t *team_number)
-{
-  if (team != nullptr || team_number != nullptr)
-    not_implemented ("num_images with a team argument");
-  return static_cast<int> (state.nranks);
 }
 
 extern "C" void

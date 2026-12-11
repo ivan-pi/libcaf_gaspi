@@ -59,10 +59,8 @@ locate (caf_token_t token, size_t offset, int image_index, int kind)
   lane l{};
   if (image_index == 0)
     l.rank = state.rank;
-  else if (image_index < 1 || std::cmp_greater (image_index, state.nranks))
+  else if (!team_rank (*current_team, image_index, &l.rank))
     fatal ("atomic operation: invalid image index %d", image_index);
-  else
-    l.rank = static_cast<gaspi_rank_t> (image_index - 1);
   const gaspi_offset_t byte = t->offset + offset;
   if (byte % 4 != 0)
     fatal ("misaligned atomic variable");

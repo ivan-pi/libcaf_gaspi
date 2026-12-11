@@ -61,6 +61,18 @@ barrier_all ()
       [] (gaspi_timeout_t t) { return gaspi_barrier (GASPI_GROUP_ALL, t); }));
 }
 
+void
+team_barrier (const team &t)
+{
+  if (&t == &initial_team ())
+    barrier_all ();
+  else
+    {
+      wait_all_queues ();
+      team_allreduce_barrier (t);
+    }
+}
+
 } // namespace caf_gaspi
 
 using namespace caf_gaspi;
@@ -69,7 +81,8 @@ extern "C" void
 _gfortran_caf_sync_all (int *stat, char *errmsg, size_t errmsg_len)
 {
   std::atomic_thread_fence (std::memory_order_seq_cst);
-  barrier_all ();
+  /* SYNC ALL synchronises the images of the current team.  */
+  team_barrier (*current_team);
   set_success (stat, errmsg, errmsg_len);
 }
 
@@ -101,10 +114,12 @@ _gfortran_caf_sync_images (int count, int images[], int *stat, char *errmsg,
       consumed.assign (state.nranks, 0);
     }
 
+  /* Image indices are those of the current team.  */
+  const team &cur = *current_team;
   std::vector<gaspi_rank_t> partners;
   if (count < 0)
     {
-      for (gaspi_rank_t r = 0; r < state.nranks; ++r)
+      for (const gaspi_rank_t r : cur.members)
         if (r != state.rank)
           partners.push_back (r);
     }
@@ -114,13 +129,13 @@ _gfortran_caf_sync_images (int count, int images[], int *stat, char *errmsg,
       for (int i = 0; i < count; ++i)
         {
           const int img = images[i];
-          if (img < 1 || std::cmp_greater (img, state.nranks))
+          gaspi_rank_t r = 0;
+          if (!team_rank (cur, img, &r))
             {
               report_error (1, "SYNC IMAGES: invalid image index", stat,
                             errmsg, errmsg_len);
               return;
             }
-          const auto r = static_cast<gaspi_rank_t> (img - 1);
           if (listed[r])
             {
               report_error (1, "SYNC IMAGES: duplicate image index", stat,

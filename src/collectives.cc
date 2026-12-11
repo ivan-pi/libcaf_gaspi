@@ -111,15 +111,24 @@ receive (std::size_t slot)
   return slot_ptr (slot);
 }
 
-/* Allreduce of DATA (COUNT elements of ELEM bytes) in place.  */
+/* Allreduce of DATA (COUNT elements of ELEM bytes) in place over the
+   images of team T.  Tree positions are image indices in T.  */
 void
 allreduce (char *data, std::size_t count, std::size_t elem,
-           const combiner &combine)
+           const combiner &combine, const team &t = *current_team)
 {
-  const std::size_t n = state.nranks;
-  const std::size_t me = state.rank;
-  if (n == 1 || count == 0)
+  const auto n = static_cast<std::size_t> (t.size ());
+  const auto me = static_cast<std::size_t> (t.index);
+  if (n == 1)
     return;
+  static char dummy = 0;
+  if (count == 0)
+    {
+      /* Still synchronise (used as a barrier).  */
+      count = 1;
+      elem = 1;
+      data = &dummy;
+    }
   if (elem > slot_size)
     fatal ("collective on elements of %zu bytes is not supported", elem);
   const std::size_t per_chunk = slot_size / elem;
@@ -137,8 +146,7 @@ allreduce (char *data, std::size_t count, std::size_t elem,
         {
           if ((me & mask) != 0)
             {
-              send_to (static_cast<gaspi_rank_t> (me - mask),
-                       level_slot (level), chunk, bytes);
+              send_to (t.members[me - mask], level_slot (level), chunk, bytes);
               break;
             }
           if (me + mask < n)
@@ -149,8 +157,7 @@ allreduce (char *data, std::size_t count, std::size_t elem,
         std::memcpy (chunk, receive (bcast_slot ()), bytes);
       for (mask >>= 1; mask > 0; mask >>= 1)
         if (me + mask < n && (me & mask) == 0)
-          send_to (static_cast<gaspi_rank_t> (me + mask), bcast_slot (), chunk,
-                   bytes);
+          send_to (t.members[me + mask], bcast_slot (), chunk, bytes);
     }
 }
 
@@ -221,7 +228,7 @@ collective (gfc_descriptor_t *a, std::size_t elem, const combiner &combine,
   for_each_element (
       a, [&] (char *p) { std::memcpy (buf.data () + (k++ * elem), p, elem); });
   allreduce (buf.data (), n, elem, combine);
-  if (result_image != 0 && !std::cmp_equal (result_image, state.rank + 1))
+  if (result_image != 0 && result_image != current_team->index + 1)
     return;
   k = 0;
   for_each_element (
@@ -386,7 +393,7 @@ bool
 check_result_image (int result_image, int *stat, char *errmsg,
                     size_t errmsg_len)
 {
-  if (result_image < 0 || std::cmp_greater (result_image, state.nranks))
+  if (result_image < 0 || result_image > current_team->size ())
     {
       report_error (1, "collective: invalid RESULT_IMAGE", stat, errmsg,
                     errmsg_len);
@@ -500,8 +507,26 @@ sum_u64 (std::uint64_t value)
 {
   allreduce (reinterpret_cast<char *> (&value), 1, sizeof value,
              typed<std::uint64_t> (
-                 [] (std::uint64_t x, std::uint64_t y) { return x + y; }));
+                 [] (std::uint64_t x, std::uint64_t y) { return x + y; }),
+             initial_team ());
   return value;
+}
+
+void
+team_allreduce_barrier (const team &t)
+{
+  allreduce (nullptr, 0, 1, [] (char *, const char *, std::size_t) {}, t);
+}
+
+std::vector<std::int64_t>
+team_sum_i64 (const team &t, std::vector<std::int64_t> values)
+{
+  allreduce (reinterpret_cast<char *> (values.data ()), values.size (),
+             sizeof (std::int64_t),
+             typed<std::int64_t> (
+                 [] (std::int64_t x, std::int64_t y) { return x + y; }),
+             t);
+  return values;
 }
 
 } // namespace caf_gaspi
@@ -545,7 +570,7 @@ extern "C" void
 _gfortran_caf_co_broadcast (gfc_descriptor_t *a, int source_image, int *stat,
                             char *errmsg, size_t errmsg_len)
 {
-  if (source_image < 1 || std::cmp_greater (source_image, state.nranks))
+  if (source_image < 1 || source_image > current_team->size ())
     {
       report_error (1, "CO_BROADCAST: invalid SOURCE_IMAGE", stat, errmsg,
                     errmsg_len);
@@ -557,7 +582,7 @@ _gfortran_caf_co_broadcast (gfc_descriptor_t *a, int source_image, int *stat,
   const std::size_t n = count_elements (a);
   const std::size_t rec = size + 1;
   std::vector<char> buf (std::max<std::size_t> (n * rec, 1));
-  const char flag = std::cmp_equal (source_image, state.rank + 1) ? 1 : 0;
+  const char flag = source_image == current_team->index + 1 ? 1 : 0;
   std::size_t k = 0;
   for_each_element (a, [&] (char *p) {
     buf[k * rec] = flag;

@@ -29,7 +29,10 @@ Living summary of the development plan. Decisions so far:
   (`src/collectives.cc`), chunked for large arrays; `CO_BROADCAST` is an
   allreduce that keeps the source's value. `gaspi_allreduce` could
   speed up small numeric cases later.
-- **Teams** map to GASPI groups; **failed images** use GPI-2 fault
+- **Teams** (`src/teams.cc`) record their members' ranks; image indices,
+  barriers and collectives work over that list, so no GASPI groups are
+  needed. Coarrays allocated in a team are freed at `END TEAM`, which
+  keeps the symmetric heap consistent. **Failed images** use GPI-2 fault
   tolerance.
 
 ## Milestones
@@ -42,7 +45,7 @@ Living summary of the development plan. Decisions so far:
 | M3 | Accessors, active messages, get/send/transfer, `is_present` | done |
 | M4 | `SYNC IMAGES`, critical, locks, events, atomics | done |
 | M5 | Collectives, `RANDOM_INIT` | done |
-| M6 | Teams | next |
+| M6 | Teams | done |
 | M7 | Failed and stopped images | |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | |
 

@@ -12,6 +12,7 @@ two libraries differ, the test is adjusted as follows.
 | `events` (2 or more images) | A coindexed write made before `EVENT POST` is sometimes not visible after the matching `EVENT WAIT`, although the post and wait order the two segments. | Disabled for shmem with 2 or more images. |
 | `collectives_more_types` | `CO_SUM`, `CO_MIN` and `CO_MAX` support only integer and real(4/8); complex and character stop with "not available for type/kind combination". | libcaf_gaspi only. |
 | `random_init` | `RANDOM_INIT (.true., .false.)` gives the images different seeds, and repeated `RANDOM_INIT (.false., .false.)` calls give the same seed; F2023 16.9.167 cases (ii) and (iv) require the opposite. | Disabled for shmem. |
+| `teams` | A coindexed reference with `TEAM_NUMBER=` naming a sibling team stops with "requested team not found" (F2023 9.6 allows it), and a coarray allocated inside `CHANGE TEAM` is still allocated after `END TEAM` (F2023 11.1.5.2 requires its deallocation). | Disabled for shmem. |
 | `heap_exhausted` | Has no fixed-size heap; a 1 TiB `ALLOCATE` succeeds lazily. | libcaf_gaspi only. |
 
 ## gfortran 16.2 bugs found so far
@@ -24,5 +25,8 @@ two libraries differ, the test is adjusted as follows.
   testsuite does not notice because it runs `dummy_3.f90` with 8 images
   where all images hold the same data; with 1 image both libcaf_shmem
   and libcaf_gaspi report an invalid image index.
+- `NUM_IMAGES (TEAM_NUMBER=n)` with the keyword is rejected at compile
+  time ("Cannot find keyword named 'team_number'"); positional
+  `NUM_IMAGES (n)` works.
 - `call atomic_cas (a[1], old, 100 * n, -me)`, with expressions as
   COMPARE and NEW, crashes with both libraries; with variables it works.

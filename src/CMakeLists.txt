@@ -13,7 +13,8 @@ add_library(caf_gaspi SHARED
   register.cc
   rma.cc
   stubs.cc
-  sync.cc)
+  sync.cc
+  teams.cc)
 
 set_target_properties(caf_gaspi PROPERTIES
   OUTPUT_NAME caf_gaspi
