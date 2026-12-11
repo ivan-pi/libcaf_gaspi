@@ -1,1 +1,77 @@
 # libcaf_gaspi
+
+A GNU Fortran coarray runtime library built on
+[GASPI](https://www.gaspi.de/) through
+[GPI-2](https://github.com/cc-hpc-itwm/GPI-2). Programs compiled with
+`gfortran -fcoarray=lib` link against `libcaf_gaspi` instead of
+OpenCoarrays or GCC's own `libcaf_shmem`.
+
+It implements the coarray ABI of GCC 16 and later
+(`libgfortran/caf/libcaf.h`, vendored in `include/`). Older GCC
+versions use a different ABI and are not supported.
+
+**Status:** early development. Start-up, `this_image`, `num_images`,
+`SYNC ALL`, `SYNC MEMORY`, `STOP`, `ERROR STOP`, coarray allocation and
+`RANDOM_INIT` work. Coindexed access, locks, events, atomics, multi-image
+collectives and teams stop the program with a "not implemented yet"
+message. See the [project plan](docs/plan.md) for the milestones.
+
+## Requirements
+
+- GCC >= 16 (C++ and Fortran)
+- GPI-2 >= 1.8
+- CMake >= 3.20, pkg-config
+
+`scripts/build-gpi2.sh` builds GPI-2 with the TCP device, which needs no
+special network hardware and is enough for one multicore machine.
+`scripts/build-gcc.sh` builds a GCC release.
+
+## Building
+
+```bash
+source scripts/env.sh
+cmake -S . -B build -DGPI2_ROOT=$GPI2_ROOT
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix ~/opt/libcaf_gaspi
+```
+
+## Using
+
+```bash
+caf -O2 prog.f90 -o prog     # gfortran -fcoarray=lib ... -lcaf_gaspi
+cafrun -n 4 ./prog           # 4 images on this machine
+./prog                       # without a launcher: 1 image
+```
+
+`cafrun` starts all images on the local host and, unlike `gaspi_run`,
+keeps the output of every image. On error stop it ends the other images
+and returns the error stop code. For several hosts, use
+`gaspi_run -m machinefile ./prog`.
+
+Environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `GFC_CAF_GASPI_HEAP_SIZE` | Size of the symmetric coarray heap per image, e.g. `1G` (default `256M`) |
+
+## Development
+
+The library is written in C++20 in GNU style. Formatting and static
+analysis are checked by [pre-commit](https://pre-commit.com/):
+
+```bash
+pre-commit install            # once per clone
+pre-commit run --all-files    # clang-format, clang-tidy, whitespace checks
+```
+
+clang-tidy reads `build/compile_commands.json`, so configure the build
+first.
+
+## License
+
+libcaf_gaspi is free software under the GNU General Public License,
+version 3 or later, with the GCC Runtime Library Exception, version 3.1
+(see `COPYING` and `COPYING.RUNTIME`), like GCC's own libgfortran. The
+exception lets you link programs against the library without placing
+them under the GPL.

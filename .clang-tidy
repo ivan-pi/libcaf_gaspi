@@ -1,0 +1,51 @@
+# clang-tidy configuration for libcaf_gaspi.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-reserved-identifier,
+  cert-*,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-err33-c,
+  -cert-dcl50-cpp,
+  clang-analyzer-*,
+  concurrency-*,
+  -concurrency-mt-unsafe,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-use-anonymous-namespace,
+  -misc-non-private-member-variables-in-classes,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  -modernize-avoid-c-arrays,
+  performance-*,
+  portability-*,
+  readability-*,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity,
+  -readability-implicit-bool-conversion,
+  -readability-braces-around-statements,
+  -readability-named-parameter,
+  -readability-non-const-parameter
+# Disabled on purpose:
+# - reserved identifiers, C arrays, parameter order and non-const
+#   pointer parameters are dictated by the libcaf.h ABI;
+# - printf-style fatal() is checked by the format attribute;
+# - getenv/setenv/exit are only called while single-threaded.
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/src/.*'
+CheckOptions:
+  - key: readability-identifier-naming.NamespaceCase
+    value: lower_case
+  - key: readability-identifier-naming.ClassCase
+    value: lower_case
+  - key: readability-identifier-naming.StructCase
+    value: lower_case
+  - key: readability-identifier-naming.FunctionCase
+    value: lower_case
+  - key: readability-identifier-naming.FunctionIgnoredRegexp
+    value: '^_gfortran_.*'
+  - key: readability-identifier-naming.VariableCase
+    value: lower_case

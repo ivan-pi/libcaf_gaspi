@@ -1,0 +1,26 @@
+#!/bin/bash
+# caf: compile and link Fortran coarray programs against libcaf_gaspi.
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
+#
+# Usage: caf [gfortran options] files...
+# The Fortran compiler can be overridden with CAF_FC.
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+libdir="$here/../@CMAKE_INSTALL_LIBDIR@"
+gpi2_libdir="@GPI2_LIBDIR@"
+fc="${CAF_FC:-@CAF_GASPI_FC@}"
+
+link=1
+for arg in "$@"; do
+  case "$arg" in
+    -c | -S | -E | -fsyntax-only) link=0 ;;
+  esac
+done
+
+if [ "$link" -eq 1 ]; then
+  exec "$fc" -fcoarray=lib "$@" \
+    -L"$libdir" -Wl,-rpath,"$libdir" -lcaf_gaspi \
+    -L"$gpi2_libdir" -Wl,-rpath,"$gpi2_libdir"
+else
+  exec "$fc" -fcoarray=lib "$@"
+fi
