@@ -4,11 +4,13 @@ Checks: >
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-reserved-identifier,
+  -bugprone-signed-char-misuse,
   cert-*,
   -cert-dcl37-c,
   -cert-dcl51-cpp,
   -cert-err33-c,
   -cert-dcl50-cpp,
+  -cert-str34-c,
   clang-analyzer-*,
   concurrency-*,
   -concurrency-mt-unsafe,
@@ -32,6 +34,7 @@ Checks: >
 # Disabled on purpose:
 # - reserved identifiers, C arrays, parameter order and non-const
 #   pointer parameters are dictated by the libcaf.h ABI;
+# - the descriptor rank is a signed char by ABI;
 # - printf-style fatal() is checked by the format attribute;
 # - getenv/setenv/exit are only called while single-threaded.
 WarningsAsErrors: '*'

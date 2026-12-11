@@ -18,6 +18,15 @@ if [ ! -d "$tree" ]; then
     https://github.com/cc-hpc-itwm/GPI-2 "$tree"
 fi
 cd "$tree"
+# Local fixes, see patches/README.md.
+patch_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../patches" && pwd)"
+for p in "$patch_dir"/gpi2-"${version#v}"-*.patch; do
+  [ -e "$p" ] || continue
+  if git apply --check "$p" 2> /dev/null; then
+    git apply "$p"
+    echo "applied $(basename "$p")"
+  fi
+done
 ./autogen.sh
 CC="${CC:-gcc}" FC="${FC:-gfortran}" \
   ./configure --prefix="$prefix" --with-ethernet

@@ -2,10 +2,12 @@
 
 add_library(caf_gaspi SHARED
   accessor.cc
+  am.cc
   error.cc
   heap.cc
   init.cc
   register.cc
+  rma.cc
   stubs.cc
   sync.cc)
 

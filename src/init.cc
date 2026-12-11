@@ -156,12 +156,30 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
   setup_standalone_environment ();
   state.under_cafrun = std::getenv ("CAF_GASPI_LAUNCHER") != nullptr;
 
+  /* GPI-2 listens on fixed ports.  With
+     patches/gpi2-1.8.0-configurable-ports.patch they are, relative to
+     base = sn_port: [base, base + 512) for the control network,
+     [base + 512, base + 768) for its allgather and, with the TCP
+     device, tcp.port + local rank.  We put the TCP ports at
+     [base + 768, base + 1024).  cafrun picks a free base per job so
+     that several jobs can run on one host at the same time.  */
+  if (const char *port = std::getenv ("CAF_GASPI_PORT"); port != nullptr)
+    {
+      const auto base
+          = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
+      gaspi_config_t config;
+      CAF_GASPI_CHECK (gaspi_config_get (&config));
+      config.sn_port = base;
+      config.dev_config.params.tcp.port = base + 768;
+      CAF_GASPI_CHECK (gaspi_config_set (config));
+    }
   CAF_GASPI_CHECK (gaspi_proc_init (GASPI_BLOCK));
   CAF_GASPI_CHECK (gaspi_proc_rank (&state.rank));
   CAF_GASPI_CHECK (gaspi_proc_num (&state.nranks));
   state.initialized = true;
 
   heap_init (heap_size_from_env ());
+  am_init ();
   barrier_all ();
 }
 
@@ -171,6 +189,7 @@ _gfortran_caf_finalize (void)
   if (!state.initialized || state.finalized)
     return;
   barrier_all ();
+  am_finalize ();
   heap_finalize ();
   state.finalized = true;
   CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));

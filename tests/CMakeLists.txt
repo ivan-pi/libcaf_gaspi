@@ -5,9 +5,32 @@ set(EXPECT_EXIT ${CMAKE_CURRENT_SOURCE_DIR}/expect_exit.sh)
 set(CAF_TEST_IMAGES 1 2 4 7 CACHE STRING
   "Image counts every Fortran test runs with")
 
-# caf_test(NAME [EXIT_CODE code])
+# The same programs also run against GCC's own libcaf_shmem, when the
+# Fortran compiler provides it, to check that the tests themselves are
+# right and that both libraries agree.
+execute_process(
+  COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=libcaf_shmem.a
+  OUTPUT_VARIABLE CAF_SHMEM_LIBRARY OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(IS_ABSOLUTE "${CAF_SHMEM_LIBRARY}" AND EXISTS "${CAF_SHMEM_LIBRARY}")
+  set(CAF_TEST_SHMEM_DEFAULT ON)
+else()
+  set(CAF_TEST_SHMEM_DEFAULT OFF)
+endif()
+option(CAF_TEST_SHMEM "Also run the tests against GCC's libcaf_shmem"
+  ${CAF_TEST_SHMEM_DEFAULT})
+if(CAF_TEST_SHMEM)
+  message(STATUS "Tests also run against ${CAF_SHMEM_LIBRARY}")
+endif()
+
+# caf_test(NAME [EXIT_CODE code] [GASPI_ONLY] [SHMEM_BROKEN_FROM n])
+#   EXIT_CODE  expected exit status with libcaf_gaspi; with libcaf_shmem,
+#              which reports any failing image as status 1, a nonzero
+#              EXIT_CODE means "any nonzero status".
+#   GASPI_ONLY the test checks libcaf_gaspi-specific behaviour.
+#   SHMEM_BROKEN_FROM  libcaf_shmem misbehaves from this many images on;
+#              those runs are disabled (see docs/shmem-differences.md).
 function(caf_test name)
-  cmake_parse_arguments(T "" "EXIT_CODE" "" ${ARGN})
+  cmake_parse_arguments(T "GASPI_ONLY" "EXIT_CODE;SHMEM_BROKEN_FROM" "" ${ARGN})
   if(NOT DEFINED T_EXIT_CODE)
     set(T_EXIT_CODE 0)
   endif()
@@ -18,22 +41,48 @@ function(caf_test name)
     add_test(NAME ${name}.np${n}
       COMMAND ${EXPECT_EXIT} ${T_EXIT_CODE} ${CAFRUN} -n ${n}
               $<TARGET_FILE:${name}>)
-    # GPI-2 uses fixed TCP ports, so runs must not overlap.
     set_tests_properties(${name}.np${n} PROPERTIES TIMEOUT 60
-      RESOURCE_LOCK gaspi_ports
-      PROCESSORS ${n} LABELS "fortran;np${n}")
+      PROCESSORS ${n} LABELS "gaspi;fortran;np${n}")
   endforeach()
+
+  if(CAF_TEST_SHMEM AND NOT T_GASPI_ONLY)
+    set(shmem_exit ${T_EXIT_CODE})
+    if(NOT T_EXIT_CODE EQUAL 0)
+      set(shmem_exit nonzero)
+    endif()
+    add_executable(${name}_shmem fortran/${name}.f90)
+    set_target_properties(${name}_shmem PROPERTIES
+      Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shmem_mod)
+    target_compile_options(${name}_shmem PRIVATE -fcoarray=lib)
+    target_link_libraries(${name}_shmem PRIVATE ${CAF_SHMEM_LIBRARY}
+      Threads::Threads rt)
+    foreach(n IN LISTS CAF_TEST_IMAGES)
+      add_test(NAME ${name}.shmem.np${n}
+        COMMAND ${EXPECT_EXIT} ${shmem_exit} $<TARGET_FILE:${name}_shmem>)
+      set_tests_properties(${name}.shmem.np${n} PROPERTIES TIMEOUT 60
+        ENVIRONMENT "GFORTRAN_NUM_IMAGES=${n}"
+        PROCESSORS ${n} LABELS "shmem;fortran;np${n}")
+      if(DEFINED T_SHMEM_BROKEN_FROM AND n GREATER_EQUAL T_SHMEM_BROKEN_FROM)
+        set_tests_properties(${name}.shmem.np${n} PROPERTIES DISABLED ON)
+      endif()
+    endforeach()
+  endif()
 endfunction()
 
 caf_test(hello)
 caf_test(sync_all_loop)
 caf_test(alloc_dealloc)
 caf_test(stop_code EXIT_CODE 3)
-caf_test(error_stop EXIT_CODE 7)
-caf_test(heap_exhausted)
+# libcaf_shmem 16.2 hangs: the other images stay in SYNC ALL.
+caf_test(error_stop EXIT_CODE 7 SHMEM_BROKEN_FROM 2)
+# libcaf_shmem has no fixed heap and the allocation succeeds lazily.
+caf_test(heap_exhausted GASPI_ONLY)
+caf_test(get_put_scalar)
+caf_test(get_put_array)
+caf_test(alloc_coarray_access)
+caf_test(derived_type_access)
 
 # A program started without any launcher runs as a single image.
 add_test(NAME hello.standalone COMMAND $<TARGET_FILE:hello>)
 set_tests_properties(hello.standalone PROPERTIES TIMEOUT 60
-  RESOURCE_LOCK gaspi_ports
   PASS_REGULAR_EXPRESSION "Hello from image 1 of 1")

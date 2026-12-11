@@ -11,8 +11,10 @@ It implements the coarray ABI of GCC 16 and later
 versions use a different ABI and are not supported.
 
 **Status:** early development. Start-up, `this_image`, `num_images`,
-`SYNC ALL`, `SYNC MEMORY`, `STOP`, `ERROR STOP`, coarray allocation and
-`RANDOM_INIT` work. Coindexed access, locks, events, atomics, multi-image
+`SYNC ALL`, `SYNC MEMORY`, `STOP`, `ERROR STOP`, coarray allocation,
+coindexed reads and writes (scalars, sections, vector subscripts,
+characters, derived types with allocatable components) and
+`RANDOM_INIT` work. `SYNC IMAGES`, locks, events, atomics, multi-image
 collectives and teams stop the program with a "not implemented yet"
 message. See the [project plan](docs/plan.md) for the milestones.
 
@@ -23,7 +25,9 @@ message. See the [project plan](docs/plan.md) for the milestones.
 - CMake >= 3.20, pkg-config
 
 `scripts/build-gpi2.sh` builds GPI-2 with the TCP device, which needs no
-special network hardware and is enough for one multicore machine.
+special network hardware and is enough for one multicore machine. It
+applies the patches in `patches/`, which let several jobs run on one
+host at the same time.
 `scripts/build-gcc.sh` builds a GCC release.
 
 ## Building
@@ -32,7 +36,8 @@ special network hardware and is enough for one multicore machine.
 source scripts/env.sh
 cmake -S . -B build -DGPI2_ROOT=$GPI2_ROOT
 cmake --build build -j8
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -j8 --output-on-failure
+tests/gcc/run-gcc-coarray-tests.sh -b build   # GCC's coarray testsuite
 cmake --install build --prefix ~/opt/libcaf_gaspi
 ```
 
@@ -54,6 +59,8 @@ Environment variables:
 | Variable | Meaning |
 |---|---|
 | `GFC_CAF_GASPI_HEAP_SIZE` | Size of the symmetric coarray heap per image, e.g. `1G` (default `256M`) |
+| `GFC_CAF_GASPI_BUFFER_SIZE` | Largest coindexed transfer (request or reply), e.g. `64M` (default `16M`) |
+| `CAF_GASPI_PORT` | First of 1024 TCP ports GPI-2 uses; set by `cafrun` |
 
 ## Development
 

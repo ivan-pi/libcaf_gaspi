@@ -126,8 +126,11 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
     }
   else if (type == CAF_REGTYPE_COARRAY_MAP_EXISTING)
     {
+      /* E.g. an associate name for a coarray: if the memory is part of
+         a coarray, remote images find it at the same heap offset.  */
       tok->local = GFC_DESCRIPTOR_DATA (data);
       tok->owning = false;
+      tok->in_heap = heap_contains (tok->local, &tok->offset);
     }
   else /* CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY  */
     {
@@ -156,20 +159,20 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
       return;
     }
 
-  if (tok->in_heap)
+  if (tok->in_heap && tok->owning)
     {
       /* DEALLOCATE of a coarray implies synchronisation of all images
          before the memory goes away.  */
       if (!state.finalized)
         barrier_all ();
       heap_free (tok->offset);
-      tok->in_heap = false;
     }
   else if (tok->owning)
     std::free (tok->local);
 
   tok->local = nullptr;
   tok->owning = false;
+  tok->in_heap = false;
   if (tok->desc != nullptr)
     GFC_DESCRIPTOR_DATA (tok->desc) = nullptr;
 

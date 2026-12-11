@@ -30,6 +30,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 /* The library is built with hidden visibility; only the ABI entry
    points declared in libcaf.h are exported.  */
@@ -63,11 +64,16 @@ extern runtime_state state;
 /* Data behind a caf_token_t.  */
 struct token_data
 {
-  void *local = nullptr;            /* Local address of the data.  */
-  std::size_t size = 0;             /* Size in bytes.  */
-  gaspi_offset_t offset = 0;        /* Offset in heap_segment, if in_heap.  */
-  bool in_heap = false;             /* Lives in the symmetric heap.  */
-  bool owning = false;              /* Memory is owned by the token.  */
+  void *local = nullptr;     /* Local address of the data.  */
+  std::size_t size = 0;      /* Size in bytes.  */
+  gaspi_offset_t offset = 0; /* Offset in heap_segment, if in_heap.  */
+  bool in_heap = false;      /* Lives in the symmetric heap.  */
+  bool owning = false;       /* Memory is owned by the token.  */
+  /* Token that the library hands to an accessor.  Its memory is the
+     accessor's add_data on the image running the accessor; accessors
+     use it to fetch values (e.g. vector subscripts) "from the calling
+     image", which therefore happens locally.  */
+  bool callback = false;
   gfc_descriptor_t *desc = nullptr; /* Descriptor for arrays, or null.  */
 };
 
@@ -94,12 +100,42 @@ void heap_finalize ();
 bool heap_alloc (std::size_t bytes, gaspi_offset_t *offset);
 void heap_free (gaspi_offset_t offset);
 void *heap_address (gaspi_offset_t offset);
+/* If P points into the heap, store its offset and return true.  */
+bool heap_contains (const void *p, gaspi_offset_t *offset);
 
 /* Compiler-generated accessors (accessor.cc).  */
 using accessor_t
     = void (*) (void *, const int *, void **, int32_t *, void *, caf_token_t,
                 const size_t, size_t *, const size_t *);
 accessor_t get_accessor (int index);
+
+/* Active messages (am.cc).  A request is a byte payload that is
+   executed by a handler on the target image, which answers with a byte
+   reply.  Requests to the calling image run the handler directly.  */
+enum class am_kind : std::uint32_t
+{
+  get = 1,
+  send = 2,
+  is_present = 3,
+  shutdown = 4
+};
+
+using am_buffer = std::vector<char>;
+
+void am_init ();
+void am_finalize ();
+/* Send PAYLOAD to RANK, run the handler for KIND there, return the
+   reply.  */
+am_buffer am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload);
+/* Handler for one request, defined in rma.cc.  PAYLOAD is writable and
+   16-byte aligned.  */
+am_buffer am_handle (am_kind kind, int caller_image, char *payload,
+                     std::size_t size);
+
+/* Queue used by the application thread.  */
+constexpr gaspi_queue_id_t main_queue = 0;
+/* Queue used by the progress thread.  */
+constexpr gaspi_queue_id_t progress_queue = 1;
 
 /* Synchronisation helpers (sync.cc).  */
 void wait_all_queues ();
