@@ -210,6 +210,14 @@ team_rank (const team &t, int image_index, gaspi_rank_t *rank)
                                        const int *team_number);
 /* Synchronise the images of T.  */
 void team_barrier (const team &t);
+/* Report the result of pairwise_sync through STAT/ERRMSG.  */
+void finish_sync (int result, const char *what, int *stat, char *errmsg,
+                  size_t errmsg_len);
+/* Synchronise with PARTNERS (pairwise, notification based).  Returns 0,
+   CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  CHANNEL separates
+   SYNC IMAGES (0) from SYNC ALL / SYNC TEAM (1).  */
+[[nodiscard]] int pairwise_sync (const std::vector<gaspi_rank_t> &partners,
+                                 int channel);
 
 /* Error handling (error.cc).  */
 [[noreturn]] void fatal (const char *fmt, ...)
@@ -296,6 +304,17 @@ wait_with_backoff (Op op)
         }
     }
 }
+
+/* Image status (status.cc).  */
+void status_init ();
+/* 0 if RANK is running, else CAF_STAT_STOPPED_IMAGE or
+   CAF_STAT_FAILED_IMAGE.  */
+[[nodiscard]] int image_state (gaspi_rank_t rank);
+/* Ping RANK; mark it failed and return false if it does not answer.  */
+[[nodiscard]] bool check_alive (gaspi_rank_t rank);
+[[nodiscard]] bool any_failed ();
+void announce_stopped ();
+void wait_all_terminated ();
 
 /* Synchronisation helpers (sync.cc).  */
 void sync_init ();

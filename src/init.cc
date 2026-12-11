@@ -161,6 +161,7 @@ caf_gaspi::start_runtime ()
   heap_init (heap);
   teams_init ();
   sync_init ();
+  status_init ();
   collectives_init ();
   am_init ();
   if (state.debug >= 1)
@@ -230,11 +231,19 @@ _gfortran_caf_finalize (void)
 {
   if (!state.initialized || state.finalized)
     return;
-  barrier_all ();
+  /* Normal termination (F2023 11.5): tell the other images, then wait
+     until all of them have initiated termination or failed.  */
+  wait_all_queues ();
+  announce_stopped ();
+  wait_all_terminated ();
   am_finalize ();
   heap_finalize ();
   state.finalized = true;
-  CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
+  /* With failed images GPI-2 may report errors on shutdown.  */
+  if (any_failed ())
+    (void)gaspi_proc_term (1000);
+  else
+    CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
 }
 
