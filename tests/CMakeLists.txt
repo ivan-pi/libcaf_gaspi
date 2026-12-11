@@ -22,22 +22,27 @@ if(CAF_TEST_SHMEM)
   message(STATUS "Tests also run against ${CAF_SHMEM_LIBRARY}")
 endif()
 
-# caf_test(NAME [EXIT_CODE code] [GASPI_ONLY] [SHMEM_BROKEN_FROM n])
+# caf_test(NAME [EXIT_CODE code] [GASPI_ONLY] [SHMEM_BROKEN_FROM n]
+#          [IMAGES n...])
 #   EXIT_CODE  expected exit status with libcaf_gaspi; with libcaf_shmem,
 #              which reports any failing image as status 1, a nonzero
 #              EXIT_CODE means "any nonzero status".
 #   GASPI_ONLY the test checks libcaf_gaspi-specific behaviour.
+#   IMAGES     image counts to run with (default CAF_TEST_IMAGES).
 #   SHMEM_BROKEN_FROM  libcaf_shmem misbehaves from this many images on;
 #              those runs are disabled (see docs/shmem-differences.md).
 function(caf_test name)
-  cmake_parse_arguments(T "GASPI_ONLY" "EXIT_CODE;SHMEM_BROKEN_FROM" "" ${ARGN})
+  cmake_parse_arguments(T "GASPI_ONLY" "EXIT_CODE;SHMEM_BROKEN_FROM" "IMAGES" ${ARGN})
   if(NOT DEFINED T_EXIT_CODE)
     set(T_EXIT_CODE 0)
+  endif()
+  if(NOT DEFINED T_IMAGES)
+    set(T_IMAGES ${CAF_TEST_IMAGES})
   endif()
   add_executable(${name} fortran/${name}.f90)
   target_compile_options(${name} PRIVATE -fcoarray=lib)
   target_link_libraries(${name} PRIVATE caf_gaspi)
-  foreach(n IN LISTS CAF_TEST_IMAGES)
+  foreach(n IN LISTS T_IMAGES)
     add_test(NAME ${name}.np${n}
       COMMAND ${EXPECT_EXIT} ${T_EXIT_CODE} ${CAFRUN} -n ${n}
               $<TARGET_FILE:${name}>)
@@ -47,7 +52,7 @@ function(caf_test name)
 
   if(CAF_TEST_SHMEM AND NOT T_GASPI_ONLY)
     set(shmem_exit ${T_EXIT_CODE})
-    if(NOT T_EXIT_CODE EQUAL 0)
+    if(NOT T_EXIT_CODE STREQUAL "0")
       set(shmem_exit nonzero)
     endif()
     add_executable(${name}_shmem fortran/${name}.f90)
@@ -56,7 +61,7 @@ function(caf_test name)
     target_compile_options(${name}_shmem PRIVATE -fcoarray=lib)
     target_link_libraries(${name}_shmem PRIVATE ${CAF_SHMEM_LIBRARY}
       Threads::Threads rt)
-    foreach(n IN LISTS CAF_TEST_IMAGES)
+    foreach(n IN LISTS T_IMAGES)
       add_test(NAME ${name}.shmem.np${n}
         COMMAND ${EXPECT_EXIT} ${shmem_exit} $<TARGET_FILE:${name}_shmem>)
       set_tests_properties(${name}.shmem.np${n} PROPERTIES TIMEOUT 60
@@ -95,6 +100,13 @@ caf_test(random_init SHMEM_BROKEN_FROM 1)
 # libcaf_shmem 16.2 does not resolve TEAM_NUMBER= to a sibling team and
 # leaves coarrays allocated in a team allocated after END TEAM.
 caf_test(teams SHMEM_BROKEN_FROM 1)
+# Failed and stopped images (meaningful with 3 or more images).
+# libcaf_shmem 16.2 returns FAILED_IMAGES/STOPPED_IMAGES with bounds
+# 1:n, which gfortran reads as one element too many.
+caf_test(fail_image SHMEM_BROKEN_FROM 2)
+caf_test(stopped_image SHMEM_BROKEN_FROM 2)
+# The killed image ends the job with status 137 (SIGKILL).
+caf_test(killed_image EXIT_CODE nonzero GASPI_ONLY IMAGES 4 7)
 # libcaf_shmem 16.2 supports only integer and real(4/8) in CO_SUM,
 # CO_MIN and CO_MAX.
 caf_test(collectives_more_types GASPI_ONLY)

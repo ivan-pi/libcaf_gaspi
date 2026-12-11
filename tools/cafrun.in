@@ -7,6 +7,8 @@
 # Unlike gaspi_run, every image keeps its stdout and stderr.  Image 1
 # reads stdin.  If an image exits with a nonzero status (e.g. ERROR
 # STOP), the other images are terminated and that status is returned.
+# An image killed by a signal counts as a failed image: the others keep
+# running, and its status is returned at the end.
 # For runs across several hosts use gaspi_run -m machinefile instead.
 
 set -u
@@ -131,9 +133,15 @@ while [ "$remaining" -gt 0 ]; do
   pids=("${alive[@]}")
   if [ "$rc" -ne 0 ] && [ "$status" -eq 0 ]; then
     status=$rc
-    for pid in "${pids[@]}"; do
-      kill -TERM "$pid" 2> /dev/null
-    done
+    # An image that exited with an error code (ERROR STOP, runtime
+    # error) ends the job.  An image killed by a signal is a failed
+    # image: the others may detect and survive it (F2023 failed-image
+    # semantics), so let them run on.
+    if [ "$rc" -lt 128 ]; then
+      for pid in "${pids[@]}"; do
+        kill -TERM "$pid" 2> /dev/null
+      done
+    fi
   fi
 done
 

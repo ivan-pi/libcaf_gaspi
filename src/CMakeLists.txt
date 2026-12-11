@@ -12,7 +12,7 @@ add_library(caf_gaspi SHARED
   random.cc
   register.cc
   rma.cc
-  stubs.cc
+  status.cc
   sync.cc
   teams.cc)
 

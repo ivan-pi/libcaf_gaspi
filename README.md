@@ -15,9 +15,11 @@ versions use a different ABI and are not supported.
 coindexed reads and writes (scalars, sections, vector subscripts,
 characters, derived types with allocatable components), `SYNC IMAGES`,
 `LOCK`/`UNLOCK`, `CRITICAL`, events, atomic subroutines, collective
-subroutines, `RANDOM_INIT` and teams work. Failed images (`FAIL IMAGE`,
-`IMAGE_STATUS`, `FAILED_IMAGES`, `STOPPED_IMAGES`) stop the program
-with a "not implemented yet" message. See the [project plan](docs/plan.md) for the milestones.
+subroutines, `RANDOM_INIT`, teams and failed/stopped images
+(`FAIL IMAGE`, `IMAGE_STATUS`, `FAILED_IMAGES`, `STOPPED_IMAGES`,
+`STAT_FAILED_IMAGE` and `STAT_STOPPED_IMAGE` from image control
+statements) work. Collectives and coindexed accesses involving a failed
+image are not failure-tolerant yet. See the [project plan](docs/plan.md) for the milestones.
 
 ## Requirements
 
@@ -53,7 +55,8 @@ cafrun -n 4 ./prog           # 4 images on this machine
 
 `cafrun` starts all images on the local host and, unlike `gaspi_run`,
 keeps the output of every image. On error stop it ends the other images
-and returns the error stop code. For several hosts, use
+and returns the error stop code; an image killed by a signal counts as a
+failed image and the others keep running. For several hosts, use
 `gaspi_run -m machinefile ./prog`.
 
 Environment variables (kept to a minimum on purpose):
