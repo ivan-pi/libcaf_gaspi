@@ -38,8 +38,8 @@ Living summary of the development plan. Decisions so far:
 | M1 | init, finalize, image queries, `SYNC ALL`, `STOP`, `ERROR STOP` | done |
 | M2 | Symmetric heap, register/deregister, `SYNC MEMORY` | done (local) |
 | M3 | Accessors, active messages, get/send/transfer, `is_present` | done |
-| M4 | `SYNC IMAGES`, critical, locks, events, atomics | next |
-| M5 | Collectives, `RANDOM_INIT` | |
+| M4 | `SYNC IMAGES`, critical, locks, events, atomics | done |
+| M5 | Collectives, `RANDOM_INIT` | next |
 | M6 | Teams | |
 | M7 | Failed and stopped images | |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | |

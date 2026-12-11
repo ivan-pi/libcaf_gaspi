@@ -81,6 +81,14 @@ caf_test(get_put_scalar)
 caf_test(get_put_array)
 caf_test(alloc_coarray_access)
 caf_test(derived_type_access)
+caf_test(sync_images)
+# libcaf_shmem 16.2 does not report STAT_LOCKED when an image locks a
+# lock it already holds, and then hangs.
+caf_test(locks_critical SHMEM_BROKEN_FROM 1)
+# libcaf_shmem 16.2: a coindexed write before EVENT POST is not always
+# visible after the matching EVENT WAIT (then it hangs on ERROR STOP).
+caf_test(events SHMEM_BROKEN_FROM 2)
+caf_test(atomics)
 
 # A program started without any launcher runs as a single image.
 add_test(NAME hello.standalone COMMAND $<TARGET_FILE:hello>)

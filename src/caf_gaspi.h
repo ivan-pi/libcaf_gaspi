@@ -49,6 +49,9 @@ namespace caf_gaspi
 
 /* Segment that holds the symmetric heap of every image.  */
 constexpr gaspi_segment_id_t heap_segment = 0;
+/* Segment 1 is used by am.cc.  Segment for SYNC IMAGES notifications;
+   notification id = rank of the notifying image.  */
+constexpr gaspi_segment_id_t sync_segment = 2;
 
 /* Per-process runtime state.  */
 struct runtime_state
@@ -175,6 +178,7 @@ wait_with_backoff (Op op)
 }
 
 /* Synchronisation helpers (sync.cc).  */
+void sync_init ();
 void wait_all_queues ();
 void barrier_all ();
 
