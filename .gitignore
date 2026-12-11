@@ -1,0 +1,7 @@
+/build*/
+/install/
+compile_commands.json
+.cache/
+*.o
+*.mod
+*.smod

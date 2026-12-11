@@ -1,0 +1,242 @@
+/* Start-up, shutdown, image queries and STOP statements.
+   Copyright (C) 2026 The libcaf_gaspi authors.
+
+This file is part of libcaf_gaspi, a GASPI implementation of the GNU
+Fortran coarray runtime library.
+
+libcaf_gaspi is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3, or (at your option)
+any later version.
+
+libcaf_gaspi is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+Under Section 7 of GPL version 3, you are granted additional
+permissions described in the GCC Runtime Library Exception, version
+3.1, as published by the Free Software Foundation.
+
+You should have received a copy of the GNU General Public License and
+a copy of the GCC Runtime Library Exception along with this program;
+see the files COPYING and COPYING.RUNTIME respectively.  If not, see
+<http://www.gnu.org/licenses/>.  */
+
+#include "caf_gaspi.h"
+
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+extern "C"
+{
+  /* Provided by libgfortran: prints the IEEE exception summary.  */
+  void _gfortran_report_exception (void) __attribute__ ((weak));
+}
+
+namespace caf_gaspi
+{
+
+runtime_state state;
+
+namespace
+{
+
+/* Default size of the symmetric heap; override with
+   GFC_CAF_GASPI_HEAP_SIZE (bytes, optional suffix k, M or G).  */
+constexpr std::size_t default_heap_size = std::size_t{ 256 } << 20;
+
+/* Machine file created when the program runs without a launcher.  */
+std::string standalone_mfile;
+
+std::size_t
+heap_size_from_env ()
+{
+  const char *s = std::getenv ("GFC_CAF_GASPI_HEAP_SIZE");
+  if (s == nullptr || *s == '\0')
+    return default_heap_size;
+  char *end = nullptr;
+  unsigned long long n = std::strtoull (s, &end, 10);
+  switch (*end)
+    {
+    case 'g':
+    case 'G':
+      n <<= 10;
+      [[fallthrough]];
+    case 'm':
+    case 'M':
+      n <<= 10;
+      [[fallthrough]];
+    case 'k':
+    case 'K':
+      n <<= 10;
+      break;
+    case '\0':
+      break;
+    default:
+      fatal ("invalid GFC_CAF_GASPI_HEAP_SIZE '%s'", s);
+    }
+  return static_cast<std::size_t> (n);
+}
+
+/* GPI-2 learns rank, number of ranks and the machine file from
+   environment variables that its launcher sets.  When the program is
+   started directly, set them up for a single image.  */
+void
+setup_standalone_environment ()
+{
+  if (std::getenv ("GASPI_MFILE") != nullptr)
+    return;
+
+  char host[256] = {};
+  if (gethostname (host, sizeof host - 1) != 0)
+    fatal ("gethostname failed");
+
+  const char *tmpdir = std::getenv ("TMPDIR");
+  std::string path = std::string (tmpdir != nullptr ? tmpdir : "/tmp")
+                     + "/libcaf_gaspi.XXXXXX";
+  const int fd = mkstemp (path.data ());
+  if (fd < 0)
+    fatal ("cannot create machine file %s", path.c_str ());
+  const std::string line = std::string (host) + "\n";
+  if (write (fd, line.data (), line.size ())
+      != static_cast<ssize_t> (line.size ()))
+    fatal ("cannot write machine file %s", path.c_str ());
+  close (fd);
+  standalone_mfile = path;
+
+  setenv ("GASPI_MFILE", path.c_str (), 1);
+  setenv ("GASPI_MASTER", host, 1);
+  setenv ("GASPI_SOCKET", "0", 1);
+  setenv ("GASPI_RANK", "0", 1);
+  setenv ("GASPI_NRANKS", "1", 1);
+}
+
+void
+remove_standalone_mfile ()
+{
+  if (!standalone_mfile.empty ())
+    {
+      unlink (standalone_mfile.c_str ());
+      standalone_mfile.clear ();
+    }
+}
+
+void
+report_exception ()
+{
+  if (_gfortran_report_exception != nullptr)
+    _gfortran_report_exception ();
+}
+
+/* Normal termination: wait for all images, then exit.  */
+[[noreturn]] void
+normal_exit (int code)
+{
+  _gfortran_caf_finalize ();
+  std::exit (code);
+}
+
+} // namespace
+
+} // namespace caf_gaspi
+
+using namespace caf_gaspi;
+
+extern "C" void
+_gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
+{
+  if (state.initialized)
+    return;
+
+  setup_standalone_environment ();
+  state.under_cafrun = std::getenv ("CAF_GASPI_LAUNCHER") != nullptr;
+
+  CAF_GASPI_CHECK (gaspi_proc_init (GASPI_BLOCK));
+  CAF_GASPI_CHECK (gaspi_proc_rank (&state.rank));
+  CAF_GASPI_CHECK (gaspi_proc_num (&state.nranks));
+  state.initialized = true;
+
+  heap_init (heap_size_from_env ());
+  barrier_all ();
+}
+
+extern "C" void
+_gfortran_caf_finalize (void)
+{
+  if (!state.initialized || state.finalized)
+    return;
+  barrier_all ();
+  heap_finalize ();
+  state.finalized = true;
+  CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
+  remove_standalone_mfile ();
+}
+
+extern "C" int
+_gfortran_caf_this_image (caf_team_t team)
+{
+  if (team != nullptr)
+    not_implemented ("this_image with a team argument");
+  return static_cast<int> (state.rank) + 1;
+}
+
+extern "C" int
+_gfortran_caf_num_images (caf_team_t team, int32_t *team_number)
+{
+  if (team != nullptr || team_number != nullptr)
+    not_implemented ("num_images with a team argument");
+  return static_cast<int> (state.nranks);
+}
+
+extern "C" void
+_gfortran_caf_stop_numeric (int code, bool quiet)
+{
+  if (!quiet)
+    {
+      report_exception ();
+      std::fprintf (stderr, "STOP %d\n", code);
+    }
+  normal_exit (code);
+}
+
+extern "C" void
+_gfortran_caf_stop_str (const char *string, size_t len, bool quiet)
+{
+  if (!quiet)
+    {
+      report_exception ();
+      std::fputs ("STOP ", stderr);
+      std::fwrite (string, 1, len, stderr);
+      std::fputc ('\n', stderr);
+    }
+  normal_exit (0);
+}
+
+extern "C" void
+_gfortran_caf_error_stop (int code, bool quiet)
+{
+  if (!quiet)
+    {
+      report_exception ();
+      std::fprintf (stderr, "ERROR STOP %d\n", code);
+    }
+  terminate_all (code);
+}
+
+extern "C" void
+_gfortran_caf_error_stop_str (const char *string, size_t len, bool quiet)
+{
+  if (!quiet)
+    {
+      report_exception ();
+      std::fputs ("ERROR STOP ", stderr);
+      std::fwrite (string, 1, len, stderr);
+      std::fputc ('\n', stderr);
+    }
+  terminate_all (1);
+}

@@ -1,0 +1,5 @@
+# GNU coding style, as used by GCC's C++ sources.
+BasedOnStyle: GNU
+Language: Cpp
+Standard: c++20
+ColumnLimit: 79
