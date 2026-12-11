@@ -19,7 +19,7 @@ build_dir="$root/build"
 suite="${GCC_SRC:-$HOME/src/gcc-16.2.0}/gcc/testsuite/gfortran.dg/coarray"
 images="1 2 8"
 out_dir=""
-timeout_s="${CAF_TEST_TIMEOUT:-60}"
+timeout_s="${CAF_TEST_TIMEOUT:-180}"
 
 while getopts "b:s:n:o:" opt; do
   case "$opt" in

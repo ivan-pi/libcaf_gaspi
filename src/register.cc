@@ -86,8 +86,7 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
 {
   /* Static coarrays are registered from a constructor that runs before
      main calls _gfortran_caf_init.  */
-  if (!state.initialized)
-    _gfortran_caf_init (nullptr, nullptr);
+  start_runtime ();
 
   token_data *tok = nullptr;
   if (type == CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY)

@@ -147,8 +147,8 @@ normal_exit (int code)
 
 using namespace caf_gaspi;
 
-extern "C" void
-_gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
+void
+caf_gaspi::start_runtime ()
 {
   if (state.initialized)
     return;
@@ -180,7 +180,21 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
 
   heap_init (heap_size_from_env ());
   am_init ();
-  barrier_all ();
+}
+
+extern "C" void
+_gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
+{
+  /* Static coarrays are registered, and given their initial values,
+     in constructors that run before main calls this function; they may
+     already have started the runtime.  The barrier makes sure that no
+     image accesses another before that image has initialised them.  */
+  start_runtime ();
+  if (!state.started)
+    {
+      barrier_all ();
+      state.started = true;
+    }
 }
 
 extern "C" void
