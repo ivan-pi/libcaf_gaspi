@@ -28,6 +28,9 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <GASPI.h>
 
+#include <sched.h>
+#include <time.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -50,9 +53,10 @@ constexpr gaspi_segment_id_t heap_segment = 0;
 /* Per-process runtime state.  */
 struct runtime_state
 {
-  gaspi_rank_t rank = 0;   /* 0-based GASPI rank.  */
-  gaspi_rank_t nranks = 0; /* Number of images.  */
-  bool initialized = false;
+  gaspi_rank_t rank = 0;    /* 0-based GASPI rank.  */
+  gaspi_rank_t nranks = 0;  /* Number of images.  */
+  bool initialized = false; /* GASPI and the heap are set up.  */
+  bool started = false;     /* All images have passed _gfortran_caf_init.  */
   bool finalized = false;
   /* True when started by our own launcher (cafrun), which reaps the
      other images itself on error stop.  */
@@ -60,6 +64,10 @@ struct runtime_state
 };
 
 extern runtime_state state;
+
+/* Set up GASPI, the heap and the progress thread, without
+   synchronising (init.cc).  */
+void start_runtime ();
 
 /* Data behind a caf_token_t.  */
 struct token_data
@@ -70,10 +78,10 @@ struct token_data
   bool in_heap = false;      /* Lives in the symmetric heap.  */
   bool owning = false;       /* Memory is owned by the token.  */
   /* Token that the library hands to an accessor.  Its memory is the
-     accessor's add_data on the image running the accessor; accessors
-     use it to fetch values (e.g. vector subscripts) "from the calling
-     image", which therefore happens locally.  */
+     add_data of the request on the calling image; accessors use it to
+     fetch values (e.g. vector subscripts) from there.  */
   bool callback = false;
+  gaspi_rank_t callback_rank = 0;   /* Image owning that add_data.  */
   gfc_descriptor_t *desc = nullptr; /* Descriptor for arrays, or null.  */
 };
 
@@ -136,6 +144,31 @@ am_buffer am_handle (am_kind kind, int caller_image, char *payload,
 constexpr gaspi_queue_id_t main_queue = 0;
 /* Queue used by the progress thread.  */
 constexpr gaspi_queue_id_t progress_queue = 1;
+
+/* Call OP (a GASPI call taking a timeout) until it completes.  GPI-2
+   busy-polls in blocking calls; images waiting in a barrier would then
+   take the CPU from the images doing work whenever there are more
+   threads than cores.  Poll briefly, then yield, then sleep.  */
+template <typename Op>
+gaspi_return_t
+wait_with_backoff (Op op)
+{
+  for (unsigned i = 0;; ++i)
+    {
+      const gaspi_return_t ret = op (GASPI_TEST);
+      if (ret != GASPI_TIMEOUT)
+        return ret;
+      if (i < 64)
+        continue;
+      if (i < 1024)
+        sched_yield ();
+      else
+        {
+          const timespec pause{ .tv_sec = 0, .tv_nsec = 20000 };
+          nanosleep (&pause, nullptr);
+        }
+    }
+}
 
 /* Synchronisation helpers (sync.cc).  */
 void wait_all_queues ();

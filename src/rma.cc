@@ -35,6 +35,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -265,8 +266,8 @@ set_contiguous (gfc_descriptor_t *d, int rank, const index_type *lb,
 }
 
 /* Where the data behind a token lives, as sent in a request: an offset
-   in the symmetric heap, or, for callback tokens (always handled on the
-   image that runs the accessor), an address.  */
+   in the symmetric heap, or, for callback tokens, an address on the
+   image the request goes to.  */
 struct location
 {
   std::uint64_t value;
@@ -292,22 +293,25 @@ token_location (caf_token_t token)
 }
 
 /* Map IMAGE_INDEX to a rank, or report an error.  Requests through a
-   callback token run locally.  */
+   callback token go to the image that made the outer request.  */
 bool
 image_to_rank (caf_token_t token, int image_index, gaspi_rank_t *rank,
                int *stat, caf_team_t *team, const int *team_number)
 {
   if (is_callback (token))
     {
-      *rank = state.rank;
+      *rank = to_token (token)->callback_rank;
       return true;
     }
   if ((team != nullptr && *team != nullptr) || team_number != nullptr)
     not_implemented ("coindexed access with TEAM or TEAM_NUMBER");
   if (image_index < 1 || std::cmp_greater (image_index, state.nranks))
     {
-      report_error (1, "coindexed access: invalid image index", stat, nullptr,
-                    0);
+      std::array<char, 96> msg{};
+      std::snprintf (msg.data (), msg.size (),
+                     "coindexed access: invalid image index %d (1 to %d)",
+                     image_index, static_cast<int> (state.nranks));
+      report_error (1, msg.data (), stat, nullptr, 0);
       return false;
     }
   *rank = static_cast<gaspi_rank_t> (image_index - 1);
@@ -323,6 +327,9 @@ put_common (writer &w, location loc, int accessor, const void *add_data,
   w.put (static_cast<std::uint32_t> (loc.absolute ? 1 : 0));
   w.put (static_cast<std::int32_t> (accessor));
   w.put (static_cast<std::uint64_t> (add_data_size));
+  /* The caller's own address of add_data, for callbacks.  */
+  w.put (static_cast<std::uint64_t> (
+      reinterpret_cast<std::uintptr_t> (add_data)));
   w.align ();
   if (add_data_size > 0)
     w.put_bytes (add_data, add_data_size);
@@ -331,6 +338,7 @@ put_common (writer &w, location loc, int accessor, const void *add_data,
 
 struct common_part
 {
+  std::uint64_t caller_add_data; /* Address on the calling image.  */
   void *local;
   int accessor;
   void *add_data;
@@ -351,10 +359,26 @@ get_common (reader &r)
   // NOLINTEND(performance-no-int-to-ptr)
   c.accessor = r.get<std::int32_t> ();
   const auto add_size = r.get<std::uint64_t> ();
+  c.caller_add_data = r.get<std::uint64_t> ();
   r.align ();
   c.add_data = add_size > 0 ? r.take (add_size) : nullptr;
   r.align ();
   return c;
+}
+
+/* The token passed to an accessor.  When the accessor makes a coarray
+   call with it, the call goes to the calling image and refers to its
+   add_data there (which may contain pointers valid only there).  */
+token_data
+callback_token (const common_part &c, int caller_image)
+{
+  token_data t;
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  t.local = reinterpret_cast<void *> (
+      static_cast<std::uintptr_t> (c.caller_add_data));
+  t.callback = true;
+  t.callback_rank = static_cast<gaspi_rank_t> (caller_image - 1);
+  return t;
 }
 
 /* Result of a remote getter.  */
@@ -398,9 +422,7 @@ handle_get (int caller_image, char *payload, std::size_t size)
       src_ptr = &src_desc;
     }
 
-  token_data cb_token;
-  cb_token.local = c.add_data;
-  cb_token.callback = true;
+  token_data cb_token = callback_token (c, caller_image);
   auto getter = accessor_as<getter_t> (c.accessor);
   int32_t free_buffer = 0;
   size_t *dst_charlen_p
@@ -504,9 +526,7 @@ handle_send (int caller_image, char *payload, std::size_t size)
       src_ptr = r.take (bytes);
     }
 
-  token_data cb_token;
-  cb_token.local = c.add_data;
-  cb_token.callback = true;
+  token_data cb_token = callback_token (c, caller_image);
   auto receiver = accessor_as<receiver_t> (c.accessor);
   receiver (c.add_data, &caller_image, dst_ptr, src_ptr, &cb_token, 0,
             (flags & has_dst_charlen) != 0U ? &dst_charlen : nullptr,
@@ -528,9 +548,7 @@ handle_is_present (int caller_image, char *payload, std::size_t size)
       get_desc (r, &desc, c.local);
       arg = &desc;
     }
-  token_data cb_token;
-  cb_token.local = c.add_data;
-  cb_token.callback = true;
+  token_data cb_token = callback_token (c, caller_image);
   auto present = accessor_as<is_present_t> (c.accessor);
   int32_t result = 0;
   present (c.add_data, &caller_image, &result, arg, &cb_token, 0);

@@ -33,18 +33,17 @@ namespace caf_gaspi
 void
 wait_all_queues ()
 {
-  gaspi_number_t nqueues = 0;
-  CAF_GASPI_CHECK (gaspi_queue_num (&nqueues));
-  for (gaspi_number_t q = 0; q < nqueues; ++q)
-    CAF_GASPI_CHECK (
-        gaspi_wait (static_cast<gaspi_queue_id_t> (q), GASPI_BLOCK));
+  /* Only the application thread's queue: the progress thread completes
+     its own queue before it replies.  */
+  CAF_GASPI_CHECK (gaspi_wait (main_queue, GASPI_BLOCK));
 }
 
 void
 barrier_all ()
 {
   wait_all_queues ();
-  CAF_GASPI_CHECK (gaspi_barrier (GASPI_GROUP_ALL, GASPI_BLOCK));
+  CAF_GASPI_CHECK (wait_with_backoff (
+      [] (gaspi_timeout_t t) { return gaspi_barrier (GASPI_GROUP_ALL, t); }));
 }
 
 } // namespace caf_gaspi

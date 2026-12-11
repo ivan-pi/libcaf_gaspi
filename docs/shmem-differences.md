@@ -10,6 +10,13 @@ two libraries differ, the test is adjusted as follows.
 | `error_stop` (2 or more images) | When one image executes `ERROR STOP` while the others wait in `SYNC ALL`, the others never terminate and the run hangs. Fortran 2018 requires error termination of all images. | Disabled for shmem with 2 or more images. Worth reporting to GCC. |
 | `heap_exhausted` | Has no fixed-size heap; a 1 TiB `ALLOCATE` succeeds lazily. | libcaf_gaspi only. |
 
-The tests also found a gfortran 16.2 bug: a coindexed substring used as
-an rvalue (`name[i](1:5)`) fails to compile with "size of variable
-caf_res is too large". `derived_type_access.f90` avoids it.
+## gfortran 16.2 bugs found so far
+
+- A coindexed substring used as an rvalue (`name[i](1:5)`) fails to
+  compile with "size of variable caf_res is too large".
+  `derived_type_access.f90` avoids it.
+- For a `class(t) :: x(:)[*]` dummy argument, `x(:)[n]` is sent to
+  image `n + 1` (the generated code uses a lower cobound of 0). GCC's
+  testsuite does not notice because it runs `dummy_3.f90` with 8 images
+  where all images hold the same data; with 1 image both libcaf_shmem
+  and libcaf_gaspi report an invalid image index.
