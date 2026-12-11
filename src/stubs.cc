@@ -30,67 +30,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
-extern "C"
-{
-  /* Provided by libgfortran.  */
-  void _gfortran_random_init (int32_t, int32_t, int32_t);
-}
-
 using namespace caf_gaspi;
-
-namespace
-{
-
-/* Collective subroutines on one image leave A unchanged.  */
-void
-single_image_collective (const char *name, int *stat, char *errmsg,
-                         size_t errmsg_len)
-{
-  if (state.nranks != 1)
-    not_implemented (name);
-  set_success (stat, errmsg, errmsg_len);
-}
-
-} // namespace
-
-extern "C" void
-_gfortran_caf_co_broadcast (gfc_descriptor_t * /*a*/, int /*source_image*/,
-                            int *stat, char *errmsg, size_t errmsg_len)
-{
-  single_image_collective ("CO_BROADCAST", stat, errmsg, errmsg_len);
-}
-
-extern "C" void
-_gfortran_caf_co_sum (gfc_descriptor_t * /*a*/, int /*result_image*/,
-                      int *stat, char *errmsg, size_t errmsg_len)
-{
-  single_image_collective ("CO_SUM", stat, errmsg, errmsg_len);
-}
-
-extern "C" void
-_gfortran_caf_co_min (gfc_descriptor_t * /*a*/, int /*result_image*/,
-                      int *stat, char *errmsg, int /*a_len*/,
-                      size_t errmsg_len)
-{
-  single_image_collective ("CO_MIN", stat, errmsg, errmsg_len);
-}
-
-extern "C" void
-_gfortran_caf_co_max (gfc_descriptor_t * /*a*/, int /*result_image*/,
-                      int *stat, char *errmsg, int /*a_len*/,
-                      size_t errmsg_len)
-{
-  single_image_collective ("CO_MAX", stat, errmsg, errmsg_len);
-}
-
-extern "C" void
-_gfortran_caf_co_reduce (gfc_descriptor_t * /*a*/,
-                         void *(* /*opr*/) (void *, void *), int /*opr_flags*/,
-                         int /*result_image*/, int *stat, char *errmsg,
-                         int /*a_len*/, size_t errmsg_len)
-{
-  single_image_collective ("CO_REDUCE", stat, errmsg, errmsg_len);
-}
 
 extern "C" void
 _gfortran_caf_failed_images (gfc_descriptor_t * /*array*/,
@@ -116,13 +56,6 @@ extern "C" void
 _gfortran_caf_fail_image (void)
 {
   not_implemented ("FAIL IMAGE");
-}
-
-extern "C" void
-_gfortran_caf_random_init (bool repeatable, bool image_distinct)
-{
-  _gfortran_random_init (repeatable, image_distinct,
-                         static_cast<int32_t> (state.rank) + 1);
 }
 
 extern "C" void

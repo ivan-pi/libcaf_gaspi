@@ -65,6 +65,9 @@ struct runtime_state
      other images itself on error stop.  */
   bool under_cafrun = false;
   int debug = 0; /* CAF_GASPI_DEBUG.  */
+  /* Random value chosen by image 1 at start-up, the same on every
+     image (for RANDOM_INIT (.false., .false.)).  */
+  std::uint64_t run_seed = 0;
 };
 
 extern runtime_state state;
@@ -179,6 +182,11 @@ wait_with_backoff (Op op)
 
 /* Synchronisation helpers (sync.cc).  */
 void sync_init ();
+
+/* Collectives (collectives.cc).  */
+void collectives_init ();
+/* Sum of VALUE over all images; every image must call it.  */
+std::uint64_t sum_u64 (std::uint64_t value);
 void wait_all_queues ();
 void barrier_all ();
 

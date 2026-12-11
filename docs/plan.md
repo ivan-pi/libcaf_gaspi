@@ -25,8 +25,10 @@ Living summary of the development plan. Decisions so far:
 - **Synchronisation.** `SYNC MEMORY` waits on all queues; `SYNC ALL` adds
   `gaspi_barrier`; `SYNC IMAGES` uses pairwise notification counters.
 - **Atomics, locks, events** use 64-bit GASPI atomics on heap words.
-- **Collectives.** `gaspi_allreduce` for small numeric cases, own
-  tree-based algorithms otherwise.
+- **Collectives.** A binomial-tree allreduce over `gaspi_write_notify`
+  (`src/collectives.cc`), chunked for large arrays; `CO_BROADCAST` is an
+  allreduce that keeps the source's value. `gaspi_allreduce` could
+  speed up small numeric cases later.
 - **Teams** map to GASPI groups; **failed images** use GPI-2 fault
   tolerance.
 
@@ -39,8 +41,8 @@ Living summary of the development plan. Decisions so far:
 | M2 | Symmetric heap, register/deregister, `SYNC MEMORY` | done (local) |
 | M3 | Accessors, active messages, get/send/transfer, `is_present` | done |
 | M4 | `SYNC IMAGES`, critical, locks, events, atomics | done |
-| M5 | Collectives, `RANDOM_INIT` | next |
-| M6 | Teams | |
+| M5 | Collectives, `RANDOM_INIT` | done |
+| M6 | Teams | next |
 | M7 | Failed and stopped images | |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | |
 

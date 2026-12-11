@@ -30,6 +30,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 #include <string>
 
 extern "C"
@@ -159,6 +160,7 @@ caf_gaspi::start_runtime ()
   const std::size_t heap = heap_size_from_env ();
   heap_init (heap);
   sync_init ();
+  collectives_init ();
   am_init ();
   if (state.debug >= 1)
     std::fprintf (stderr,
@@ -213,6 +215,11 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
   if (!state.started)
     {
       barrier_all ();
+      std::uint64_t seed = 0;
+      if (state.rank == 0)
+        seed
+            = std::random_device{}() * 0x100000000ULL + std::random_device{}();
+      state.run_seed = sum_u64 (seed);
       state.started = true;
     }
 }
