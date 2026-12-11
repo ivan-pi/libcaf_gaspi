@@ -108,7 +108,7 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
         {
           report_error (1,
                         "Failed to allocate coarray: symmetric heap "
-                        "exhausted (set GFC_CAF_GASPI_HEAP_SIZE)",
+                        "exhausted (set CAF_GASPI_HEAP_SIZE)",
                         stat, errmsg, errmsg_len);
           return;
         }

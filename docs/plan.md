@@ -20,8 +20,7 @@ Living summary of the development plan. Decisions so far:
   header travels by passive send; the target fetches the payload with
   `gaspi_read` from the caller's buffer segment, runs the accessor and
   writes the reply back with `gaspi_write_notify` (see `src/am.cc`,
-  `src/rma.cc`). Requests are limited by `GFC_CAF_GASPI_BUFFER_SIZE`
-  (default 16 MiB); chunking and an RDMA fast path for contiguous data
+  `src/rma.cc`). Requests are limited to 16 MiB for now; chunking and an RDMA fast path for contiguous data
   come later.
 - **Synchronisation.** `SYNC MEMORY` waits on all queues; `SYNC ALL` adds
   `gaspi_barrier`; `SYNC IMAGES` uses pairwise notification counters.
@@ -44,6 +43,14 @@ Living summary of the development plan. Decisions so far:
 | M6 | Teams | |
 | M7 | Failed and stopped images | |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | |
+
+## Runtime options
+
+User-facing environment variables are kept to the minimum:
+`CAF_GASPI_HEAP_SIZE` and `CAF_GASPI_DEBUG` (levels: 1 set-up and errors,
+2 statistics and hang reports, 3 call tracing; only level 1 exists so
+far). The number of images comes from `cafrun -n`; `CAF_GASPI_PORT` is
+internal between `cafrun` and the library.
 
 ## Launcher
 

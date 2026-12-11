@@ -54,13 +54,16 @@ keeps the output of every image. On error stop it ends the other images
 and returns the error stop code. For several hosts, use
 `gaspi_run -m machinefile ./prog`.
 
-Environment variables:
+Environment variables (kept to a minimum on purpose):
 
 | Variable | Meaning |
 |---|---|
-| `GFC_CAF_GASPI_HEAP_SIZE` | Size of the symmetric coarray heap per image, e.g. `1G` (default `256M`) |
-| `GFC_CAF_GASPI_BUFFER_SIZE` | Largest coindexed transfer (request or reply), e.g. `64M` (default `16M`) |
-| `CAF_GASPI_PORT` | First of 1024 TCP ports GPI-2 uses; set by `cafrun` |
+| `CAF_GASPI_HEAP_SIZE` | Memory for coarrays per image, e.g. `1G` (default `256M`) |
+| `CAF_GASPI_DEBUG` | `1`: report the set-up of every image on stderr |
+
+GPI-2's own variables (e.g. `GASPI_TRACE`) work as usual. A single
+coindexed transfer is currently limited to 16 MiB; larger transfers will
+be split into chunks.
 
 ## Development
 
