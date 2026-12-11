@@ -4,10 +4,12 @@ add_library(caf_gaspi SHARED
   accessor.cc
   am.cc
   atomics.cc
+  collectives.cc
   error.cc
   heap.cc
   init.cc
   locks.cc
+  random.cc
   register.cc
   rma.cc
   stubs.cc

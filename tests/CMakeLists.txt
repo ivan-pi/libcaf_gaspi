@@ -89,6 +89,12 @@ caf_test(locks_critical SHMEM_BROKEN_FROM 1)
 # visible after the matching EVENT WAIT (then it hangs on ERROR STOP).
 caf_test(events SHMEM_BROKEN_FROM 2)
 caf_test(atomics)
+caf_test(collectives)
+# libcaf_shmem 16.2 breaks F2023 16.9.167 cases (ii) and (iv).
+caf_test(random_init SHMEM_BROKEN_FROM 1)
+# libcaf_shmem 16.2 supports only integer and real(4/8) in CO_SUM,
+# CO_MIN and CO_MAX.
+caf_test(collectives_more_types GASPI_ONLY)
 
 # A program started without any launcher runs as a single image.
 add_test(NAME hello.standalone COMMAND $<TARGET_FILE:hello>)

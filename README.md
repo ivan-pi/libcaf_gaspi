@@ -14,9 +14,9 @@ versions use a different ABI and are not supported.
 `SYNC ALL`, `SYNC MEMORY`, `STOP`, `ERROR STOP`, coarray allocation,
 coindexed reads and writes (scalars, sections, vector subscripts,
 characters, derived types with allocatable components), `SYNC IMAGES`,
-`LOCK`/`UNLOCK`, `CRITICAL`, events, atomic subroutines and
-`RANDOM_INIT` work. Collectives on more than one image, teams and
-failed images stop the program with a "not implemented yet" message. See the [project plan](docs/plan.md) for the milestones.
+`LOCK`/`UNLOCK`, `CRITICAL`, events, atomic subroutines, collective
+subroutines and `RANDOM_INIT` work. Teams and failed images stop the
+program with a "not implemented yet" message. See the [project plan](docs/plan.md) for the milestones.
 
 ## Requirements
 
