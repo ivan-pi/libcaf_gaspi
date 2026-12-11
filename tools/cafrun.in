@@ -1,0 +1,95 @@
+#!/bin/bash
+# cafrun: run a libcaf_gaspi program with N images on this machine.
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
+#
+# Usage: cafrun -n N program [args...]
+#
+# Unlike gaspi_run, every image keeps its stdout and stderr.  Image 1
+# reads stdin.  If an image exits with a nonzero status (e.g. ERROR
+# STOP), the other images are terminated and that status is returned.
+# For runs across several hosts use gaspi_run -m machinefile instead.
+
+set -u
+
+usage ()
+{
+  echo "usage: cafrun -n N program [args...]" >&2
+  exit 2
+}
+
+nimages=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n | -np | --np | --images) [ $# -ge 2 ] || usage; nimages="$2"; shift 2 ;;
+    -h | --help) usage ;;
+    --) shift; break ;;
+    -*) echo "cafrun: unknown option $1" >&2; usage ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 1 ] || usage
+[ -n "$nimages" ] || nimages="${CAF_NUM_IMAGES:-1}"
+case "$nimages" in
+  '' | *[!0-9]* | 0) echo "cafrun: invalid number of images '$nimages'" >&2; exit 2 ;;
+esac
+
+prog="$1"
+shift
+case "$prog" in
+  */*) ;;
+  *) prog=$(command -v -- "$prog") || { echo "cafrun: $1: not found" >&2; exit 127; } ;;
+esac
+prog=$(readlink -f -- "$prog")
+
+host=$(hostname)
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/cafrun.XXXXXX")
+mfile="$tmpdir/machinefile"
+for ((i = 0; i < nimages; i++)); do
+  echo "$host"
+done > "$mfile"
+
+pids=()
+cleanup ()
+{
+  for pid in "${pids[@]}"; do
+    kill -TERM "$pid" 2> /dev/null
+  done
+  rm -rf "$tmpdir"
+}
+trap 'cleanup; exit 130' INT TERM
+
+for ((i = 0; i < nimages; i++)); do
+  if [ "$i" -eq 0 ]; then
+    stdin=/dev/stdin
+  else
+    stdin=/dev/null
+  fi
+  GASPI_MASTER="$host" GASPI_SOCKET="$i" GASPI_MFILE="$mfile" \
+    GASPI_RANK="$i" GASPI_NRANKS="$nimages" CAF_GASPI_LAUNCHER=cafrun \
+    "$prog" "$@" < "$stdin" &
+  pids+=($!)
+done
+
+status=0
+remaining=$nimages
+while [ "$remaining" -gt 0 ]; do
+  done_pid=""
+  wait -n -p done_pid
+  rc=$?
+  [ -n "${done_pid:-}" ] || break
+  remaining=$((remaining - 1))
+  alive=()
+  for pid in "${pids[@]}"; do
+    [ "$pid" = "$done_pid" ] || alive+=("$pid")
+  done
+  pids=("${alive[@]}")
+  if [ "$rc" -ne 0 ] && [ "$status" -eq 0 ]; then
+    status=$rc
+    for pid in "${pids[@]}"; do
+      kill -TERM "$pid" 2> /dev/null
+    done
+  fi
+done
+
+rm -rf "$tmpdir"
+exit "$status"

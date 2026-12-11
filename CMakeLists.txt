@@ -1,0 +1,64 @@
+# libcaf_gaspi: GNU Fortran coarray runtime library on top of GASPI (GPI-2).
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
+
+cmake_minimum_required(VERSION 3.20)
+project(libcaf_gaspi VERSION 0.1.0 LANGUAGES C CXX Fortran)
+
+include(GNUInstallDirs)
+
+# Only the GCC 16 coarray ABI (accessor based) is supported.
+foreach(lang CXX Fortran)
+  if(NOT CMAKE_${lang}_COMPILER_ID STREQUAL "GNU"
+     OR CMAKE_${lang}_COMPILER_VERSION VERSION_LESS 16)
+    message(FATAL_ERROR
+      "libcaf_gaspi needs GCC >= 16 for ${lang}, found "
+      "${CMAKE_${lang}_COMPILER_ID} ${CMAKE_${lang}_COMPILER_VERSION}")
+  endif()
+endforeach()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
+option(CAF_GASPI_USE_GPI2_DEBUG
+  "Link libGPI2-dbg (argument checking) instead of libGPI2" OFF)
+option(CAF_GASPI_ENABLE_ASAN "Build with AddressSanitizer" OFF)
+option(BUILD_TESTING "Build the tests" ON)
+
+find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+# GPI-2 installs GPI2.pc into lib64/pkgconfig; GPI2_ROOT points at the
+# installation prefix if it is not on PKG_CONFIG_PATH already.
+set(GPI2_ROOT "$ENV{GPI2_ROOT}" CACHE PATH "GPI-2 installation prefix")
+if(GPI2_ROOT)
+  set(ENV{PKG_CONFIG_PATH}
+    "${GPI2_ROOT}/lib64/pkgconfig:${GPI2_ROOT}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+endif()
+pkg_check_modules(GPI2 REQUIRED GPI2>=1.8)
+if(CAF_GASPI_USE_GPI2_DEBUG)
+  find_library(GPI2_LIBRARY_SELECTED NAMES GPI2-dbg
+    HINTS ${GPI2_LIBRARY_DIRS} NO_DEFAULT_PATH REQUIRED)
+else()
+  find_library(GPI2_LIBRARY_SELECTED NAMES GPI2
+    HINTS ${GPI2_LIBRARY_DIRS} NO_DEFAULT_PATH REQUIRED)
+endif()
+get_filename_component(GPI2_LIBDIR "${GPI2_LIBRARY_SELECTED}" DIRECTORY)
+find_program(GASPI_RUN gaspi_run HINTS ${GPI2_PREFIX}/bin)
+message(STATUS "GPI-2 ${GPI2_VERSION}: ${GPI2_LIBRARY_SELECTED}")
+
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR})
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR})
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_BINDIR})
+
+add_subdirectory(src)
+add_subdirectory(tools)
+
+if(BUILD_TESTING)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
