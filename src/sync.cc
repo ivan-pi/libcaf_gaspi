@@ -25,10 +25,25 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <algorithm>
 #include <atomic>
+#include <utility>
+#include <vector>
 
 namespace caf_gaspi
 {
+
+void
+sync_init ()
+{
+  gaspi_number_t max_notifications = 0;
+  CAF_GASPI_CHECK (gaspi_notification_num (&max_notifications));
+  if (max_notifications < state.nranks)
+    fatal ("GPI-2 supports only %u notifications, fewer than images",
+           static_cast<unsigned> (max_notifications));
+  CAF_GASPI_CHECK (gaspi_segment_create (sync_segment, 64, GASPI_GROUP_ALL,
+                                         GASPI_BLOCK, GASPI_MEM_INITIALIZED));
+}
 
 void
 wait_all_queues ()
@@ -70,19 +85,78 @@ extern "C" void
 _gfortran_caf_sync_images (int count, int images[], int *stat, char *errmsg,
                            size_t errmsg_len)
 {
-  /* With a single image, SYNC IMAGES (*) and SYNC IMAGES (1) are
-     no-ops.  */
-  if (state.nranks == 1)
+  /* Every image counts the SYNC IMAGES it executed with each other
+     image (sent) and the notifications it consumed from each other
+     image (consumed).  A SYNC IMAGES with image J sends J a
+     notification whose value is the new count, then waits until J's
+     count for us exceeds what we consumed.  Notification values only
+     grow, so a later one may stand for several.  */
+  static std::vector<gaspi_notification_t> sent;
+  static std::vector<gaspi_notification_t> seen;
+  static std::vector<gaspi_notification_t> consumed;
+  if (sent.empty ())
     {
-      for (int i = 0; i < count; ++i)
-        if (images[i] != 1)
-          {
-            report_error (1, "SYNC IMAGES: invalid image index", stat, errmsg,
-                          errmsg_len);
-            return;
-          }
-      set_success (stat, errmsg, errmsg_len);
-      return;
+      sent.assign (state.nranks, 0);
+      seen.assign (state.nranks, 0);
+      consumed.assign (state.nranks, 0);
     }
-  not_implemented ("SYNC IMAGES");
+
+  std::vector<gaspi_rank_t> partners;
+  if (count < 0)
+    {
+      for (gaspi_rank_t r = 0; r < state.nranks; ++r)
+        if (r != state.rank)
+          partners.push_back (r);
+    }
+  else
+    {
+      std::vector<bool> listed (state.nranks, false);
+      for (int i = 0; i < count; ++i)
+        {
+          const int img = images[i];
+          if (img < 1 || std::cmp_greater (img, state.nranks))
+            {
+              report_error (1, "SYNC IMAGES: invalid image index", stat,
+                            errmsg, errmsg_len);
+              return;
+            }
+          const auto r = static_cast<gaspi_rank_t> (img - 1);
+          if (listed[r])
+            {
+              report_error (1, "SYNC IMAGES: duplicate image index", stat,
+                            errmsg, errmsg_len);
+              return;
+            }
+          listed[r] = true;
+          if (r != state.rank)
+            partners.push_back (r);
+        }
+    }
+
+  /* Our earlier coindexed writes are complete (they are synchronous);
+     make our own memory operations visible before notifying.  */
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  for (const gaspi_rank_t r : partners)
+    CAF_GASPI_CHECK (gaspi_notify (
+        sync_segment, r, static_cast<gaspi_notification_id_t> (state.rank),
+        ++sent[r], main_queue, GASPI_BLOCK));
+  CAF_GASPI_CHECK (gaspi_wait (main_queue, GASPI_BLOCK));
+
+  for (const gaspi_rank_t r : partners)
+    {
+      const auto id = static_cast<gaspi_notification_id_t> (r);
+      while (seen[r] <= consumed[r])
+        {
+          gaspi_notification_id_t got = 0;
+          CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
+            return gaspi_notify_waitsome (sync_segment, id, 1, &got, t);
+          }));
+          gaspi_notification_t value = 0;
+          CAF_GASPI_CHECK (gaspi_notify_reset (sync_segment, got, &value));
+          seen[r] = std::max (seen[r], value);
+        }
+      ++consumed[r];
+    }
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  set_success (stat, errmsg, errmsg_len);
 }

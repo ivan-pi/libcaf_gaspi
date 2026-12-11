@@ -158,6 +158,7 @@ caf_gaspi::start_runtime ()
     state.debug = static_cast<int> (std::strtol (d, nullptr, 10));
   const std::size_t heap = heap_size_from_env ();
   heap_init (heap);
+  sync_init ();
   am_init ();
   if (state.debug >= 1)
     std::fprintf (stderr,
