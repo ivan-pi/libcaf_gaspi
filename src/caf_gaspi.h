@@ -79,7 +79,8 @@ extern runtime_state state;
 void start_runtime ();
 
 /* Size in bytes from environment variable NAME (suffix k, M or G).  */
-std::size_t size_from_env (const char *name, std::size_t default_size);
+[[nodiscard]] std::size_t size_from_env (const char *name,
+                                         std::size_t default_size);
 
 /* Data behind a caf_token_t.  */
 struct token_data
@@ -98,7 +99,7 @@ struct token_data
   gfc_descriptor_t *desc = nullptr; /* Descriptor for arrays, or null.  */
 };
 
-inline token_data *
+[[nodiscard]] inline token_data *
 to_token (caf_token_t t)
 {
   return static_cast<token_data *> (t);
@@ -127,13 +128,21 @@ struct team
 };
 
 extern team *current_team;
-team &initial_team ();
+[[nodiscard]] team &initial_team ();
 void teams_init ();
 /* Rank of image IMAGE_INDEX (1-based) of T; false if out of range.  */
-bool team_rank (const team &t, int image_index, gaspi_rank_t *rank);
+[[nodiscard]] inline bool
+team_rank (const team &t, int image_index, gaspi_rank_t *rank)
+{
+  if (image_index < 1 || image_index > t.size ())
+    return false;
+  *rank = t.members[static_cast<std::size_t> (image_index - 1)];
+  return true;
+}
 /* Team selected by a TEAM= or TEAM_NUMBER= specifier (either may be
    null), or the current team; null if there is no such team.  */
-const team *select_team (const caf_team_t *team_var, const int *team_number);
+[[nodiscard]] const team *select_team (const caf_team_t *team_var,
+                                       const int *team_number);
 /* Synchronise the images of T.  */
 void team_barrier (const team &t);
 
@@ -151,17 +160,23 @@ void set_success (int *stat, char *errmsg, std::size_t errmsg_len);
 void heap_init (std::size_t bytes);
 void heap_finalize ();
 /* Returns false if the heap is exhausted.  */
-bool heap_alloc (std::size_t bytes, gaspi_offset_t *offset);
+[[nodiscard]] bool heap_alloc (std::size_t bytes, gaspi_offset_t *offset);
 void heap_free (gaspi_offset_t offset);
-void *heap_address (gaspi_offset_t offset);
+/* Base address of this image's heap (heap.cc).  */
+extern char *heap_base;
+[[nodiscard]] inline void *
+heap_address (gaspi_offset_t offset)
+{
+  return heap_base + offset;
+}
 /* If P points into the heap, store its offset and return true.  */
-bool heap_contains (const void *p, gaspi_offset_t *offset);
+[[nodiscard]] bool heap_contains (const void *p, gaspi_offset_t *offset);
 
 /* Compiler-generated accessors (accessor.cc).  */
 using accessor_t
     = void (*) (void *, const int *, void **, int32_t *, void *, caf_token_t,
                 const size_t, size_t *, const size_t *);
-accessor_t get_accessor (int index);
+[[nodiscard]] accessor_t get_accessor (int index);
 
 /* Active messages (am.cc).  A request is a byte payload that is
    executed by a handler on the target image, which answers with a byte
@@ -180,11 +195,12 @@ void am_init ();
 void am_finalize ();
 /* Send PAYLOAD to RANK, run the handler for KIND there, return the
    reply.  */
-am_buffer am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload);
+[[nodiscard]] am_buffer am_call (gaspi_rank_t rank, am_kind kind,
+                                 const am_buffer &payload);
 /* Handler for one request, defined in rma.cc.  PAYLOAD is writable and
    16-byte aligned.  */
-am_buffer am_handle (am_kind kind, int caller_image, char *payload,
-                     std::size_t size);
+[[nodiscard]] am_buffer am_handle (am_kind kind, int caller_image,
+                                   char *payload, std::size_t size);
 
 /* Queue used by the application thread.  */
 constexpr gaspi_queue_id_t main_queue = 0;
@@ -222,11 +238,11 @@ void sync_init ();
 /* Collectives (collectives.cc).  */
 void collectives_init ();
 /* Sum of VALUE over all images; every image must call it.  */
-std::uint64_t sum_u64 (std::uint64_t value);
+[[nodiscard]] std::uint64_t sum_u64 (std::uint64_t value);
 /* Barrier and element-wise sum over the images of team T.  */
 void team_allreduce_barrier (const team &t);
-std::vector<std::int64_t> team_sum_i64 (const team &t,
-                                        std::vector<std::int64_t> values);
+[[nodiscard]] std::vector<std::int64_t>
+team_sum_i64 (const team &t, std::vector<std::int64_t> values);
 void wait_all_queues ();
 void barrier_all ();
 

@@ -78,7 +78,8 @@ for src in "${tests[@]}"; do
     continue
   fi
   for n in $images; do
-    timeout -k 5 "$timeout_s" "$cafrun" -n "$n" "$exe" >> "$log" 2>&1 < /dev/null
+    # setsid: a timeout kills the whole job, every image included.
+    timeout -k 5 "$timeout_s" setsid "$cafrun" -n "$n" "$exe" >> "$log" 2>&1 < /dev/null
     rc=$?
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
       status=TIMEOUT

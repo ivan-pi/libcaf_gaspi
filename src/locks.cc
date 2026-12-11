@@ -43,7 +43,7 @@ namespace
 {
 
 /* Rank of IMAGE_INDEX; 0 means this image.  */
-bool
+[[nodiscard]] bool
 target_rank (int image_index, gaspi_rank_t *rank, const char *what, int *stat,
              char *errmsg, size_t errmsg_len)
 {
@@ -63,7 +63,7 @@ target_rank (int image_index, gaspi_rank_t *rank, const char *what, int *stat,
   return true;
 }
 
-gaspi_offset_t
+[[nodiscard]] gaspi_offset_t
 word_offset (caf_token_t token, size_t index)
 {
   const token_data *t = to_token (token);
@@ -72,7 +72,7 @@ word_offset (caf_token_t token, size_t index)
   return t->offset + (index * sizeof (gaspi_atomic_value_t));
 }
 
-gaspi_atomic_value_t
+[[nodiscard]] gaspi_atomic_value_t
 remote_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
                   gaspi_atomic_value_t add)
 {
@@ -82,7 +82,7 @@ remote_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
   return old;
 }
 
-gaspi_atomic_value_t
+[[nodiscard]] gaspi_atomic_value_t
 remote_cas (gaspi_offset_t off, gaspi_rank_t rank, gaspi_atomic_value_t expect,
             gaspi_atomic_value_t desired)
 {

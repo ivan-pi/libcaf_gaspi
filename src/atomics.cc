@@ -48,7 +48,7 @@ struct lane
   unsigned shift;      /* Bit position of the lane in the word.  */
 };
 
-lane
+[[nodiscard]] lane
 locate (caf_token_t token, size_t offset, int image_index, int kind)
 {
   if (kind != 4)
@@ -56,21 +56,24 @@ locate (caf_token_t token, size_t offset, int image_index, int kind)
   const token_data *t = to_token (token);
   if (t == nullptr || !t->in_heap)
     fatal ("atomic variable outside the symmetric heap");
-  lane l{};
-  if (image_index == 0)
-    l.rank = state.rank;
-  else if (!team_rank (*current_team, image_index, &l.rank))
-    fatal ("atomic operation: invalid image index %d", image_index);
+  const gaspi_rank_t rank = [&] {
+    gaspi_rank_t r = state.rank;
+    if (image_index != 0 && !team_rank (*current_team, image_index, &r))
+      fatal ("atomic operation: invalid image index %d", image_index);
+    return r;
+  }();
   const gaspi_offset_t byte = t->offset + offset;
   if (byte % 4 != 0)
     fatal ("misaligned atomic variable");
-  l.word = byte & ~gaspi_offset_t{ 7 };
+  const gaspi_offset_t word = byte & ~gaspi_offset_t{ 7 };
   /* Little endian: the lane at the lower address is the low half.  */
-  l.shift = static_cast<unsigned> (byte - l.word) * 8;
+  const lane l{ .rank = rank,
+                .word = word,
+                .shift = static_cast<unsigned> (byte - word) * 8 };
   return l;
 }
 
-gaspi_atomic_value_t
+[[nodiscard]] gaspi_atomic_value_t
 read_word (const lane &l)
 {
   gaspi_atomic_value_t old = 0;
@@ -79,13 +82,13 @@ read_word (const lane &l)
   return old;
 }
 
-std::uint32_t
+[[nodiscard]] std::uint32_t
 get_lane (const lane &l, gaspi_atomic_value_t word)
 {
   return static_cast<std::uint32_t> (word >> l.shift);
 }
 
-gaspi_atomic_value_t
+[[nodiscard]] gaspi_atomic_value_t
 set_lane (const lane &l, gaspi_atomic_value_t word, std::uint32_t v)
 {
   const gaspi_atomic_value_t mask = gaspi_atomic_value_t{ 0xffffffffU }
@@ -95,7 +98,7 @@ set_lane (const lane &l, gaspi_atomic_value_t word, std::uint32_t v)
 
 /* Replace the lane by F(old lane) atomically; return the old lane.  */
 template <typename F>
-std::uint32_t
+[[nodiscard]] std::uint32_t
 update (const lane &l, F f)
 {
   gaspi_atomic_value_t word = read_word (l);
@@ -112,7 +115,7 @@ update (const lane &l, F f)
     }
 }
 
-std::uint32_t
+[[nodiscard]] std::uint32_t
 load32 (const void *p)
 {
   std::uint32_t v = 0;

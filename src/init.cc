@@ -54,7 +54,7 @@ constexpr std::size_t default_heap_size = std::size_t{ 256 } << 20;
 /* Machine file created when the program runs without a launcher.  */
 std::string standalone_mfile;
 
-std::size_t
+[[nodiscard]] std::size_t
 heap_size_from_env ()
 {
   return size_from_env ("CAF_GASPI_HEAP_SIZE", default_heap_size);
@@ -175,7 +175,7 @@ caf_gaspi::start_runtime ()
                   state.under_cafrun ? "cafrun" : "other");
 }
 
-std::size_t
+[[nodiscard]] std::size_t
 caf_gaspi::size_from_env (const char *name, std::size_t default_size)
 {
   const char *s = std::getenv (name);
