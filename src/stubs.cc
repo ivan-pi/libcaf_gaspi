@@ -93,57 +93,6 @@ _gfortran_caf_co_reduce (gfc_descriptor_t * /*a*/,
 }
 
 extern "C" void
-_gfortran_caf_get_from_remote (
-    caf_token_t /*token*/, const gfc_descriptor_t * /*opt_src_desc*/,
-    const size_t * /*opt_src_charlen*/, const int /*image_index*/,
-    const size_t /*dst_size*/, void ** /*dst_data*/,
-    size_t * /*opt_dst_charlen*/, gfc_descriptor_t * /*opt_dst_desc*/,
-    const bool /*may_realloc_dst*/, const int /*accessor_index*/,
-    void * /*add_data*/, const size_t /*add_data_size*/, int * /*stat*/,
-    caf_team_t * /*team*/, int * /*team_number*/)
-{
-  not_implemented ("coindexed read (caf_get_from_remote)");
-}
-
-extern "C" int32_t
-_gfortran_caf_is_present_on_remote (caf_token_t /*token*/, int /*image*/,
-                                    int /*index*/, void * /*add_data*/,
-                                    const size_t /*add_data_size*/)
-{
-  not_implemented ("caf_is_present_on_remote");
-}
-
-extern "C" void
-_gfortran_caf_send_to_remote (
-    caf_token_t /*token*/, gfc_descriptor_t * /*opt_dst_desc*/,
-    const size_t * /*opt_dst_charlen*/, const int /*image_index*/,
-    const size_t /*src_size*/, const void * /*src_data*/,
-    const size_t * /*opt_src_charlen*/,
-    const gfc_descriptor_t * /*opt_src_desc*/, const int /*accessor_index*/,
-    void * /*add_data*/, const size_t /*add_data_size*/, int * /*stat*/,
-    caf_team_t * /*team*/, int * /*team_number*/)
-{
-  not_implemented ("coindexed write (caf_send_to_remote)");
-}
-
-extern "C" void
-_gfortran_caf_transfer_between_remotes (
-    caf_token_t /*dst_token*/, gfc_descriptor_t * /*opt_dst_desc*/,
-    size_t * /*opt_dst_charlen*/, const int /*dst_image_index*/,
-    const int /*dst_access_index*/, void * /*dst_add_data*/,
-    const size_t /*dst_add_data_size*/, caf_token_t /*src_token*/,
-    const gfc_descriptor_t * /*opt_src_desc*/,
-    const size_t * /*opt_src_charlen*/, const int /*src_image_index*/,
-    const int /*src_access_index*/, void * /*src_add_data*/,
-    const size_t /*src_add_data_size*/, const size_t /*src_size*/,
-    const bool /*scalar_transfer*/, int * /*dst_stat*/, int * /*src_stat*/,
-    caf_team_t * /*dst_team*/, int * /*dst_team_number*/,
-    caf_team_t * /*src_team*/, int * /*src_team_number*/)
-{
-  not_implemented ("coindexed transfer (caf_transfer_between_remotes)");
-}
-
-extern "C" void
 _gfortran_caf_atomic_define (caf_token_t /*token*/, size_t /*offset*/,
                              int /*image_index*/, void * /*value*/,
                              int * /*stat*/, int /*type*/, int /*kind*/)

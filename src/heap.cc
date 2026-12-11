@@ -63,7 +63,7 @@ heap_init (std::size_t bytes)
   heap_size = align_up (bytes);
   CAF_GASPI_CHECK (gaspi_segment_create (heap_segment, heap_size,
                                          GASPI_GROUP_ALL, GASPI_BLOCK,
-                                         GASPI_MEM_INITIALIZED));
+                                         GASPI_MEM_UNINITIALIZED));
   gaspi_pointer_t ptr = nullptr;
   CAF_GASPI_CHECK (gaspi_segment_ptr (heap_segment, &ptr));
   heap_base = static_cast<char *> (ptr);
@@ -137,6 +137,16 @@ void *
 heap_address (gaspi_offset_t offset)
 {
   return heap_base + offset;
+}
+
+bool
+heap_contains (const void *p, gaspi_offset_t *offset)
+{
+  const auto *c = static_cast<const char *> (p);
+  if (heap_base == nullptr || c < heap_base || c >= heap_base + heap_size)
+    return false;
+  *offset = static_cast<gaspi_offset_t> (c - heap_base);
+  return true;
 }
 
 } // namespace caf_gaspi

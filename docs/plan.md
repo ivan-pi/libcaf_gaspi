@@ -15,10 +15,14 @@ Living summary of the development plan. Decisions so far:
   offset on every image. Non-collective allocations (allocatable
   components) live in ordinary memory and are reached through accessors.
 - **Remote access.** GCC 16 generates accessor functions for coindexed
-  references that must run on the image owning the data. A progress
-  thread per image serves requests (GASPI passive communication or a
-  mailbox plus notifications) and replies with `gaspi_write_notify`. An
-  RDMA fast path for contiguous data comes later.
+  references that must run on the image owning the data. Each image runs
+  a progress thread that blocks in `gaspi_passive_receive`. A request
+  header travels by passive send; the target fetches the payload with
+  `gaspi_read` from the caller's buffer segment, runs the accessor and
+  writes the reply back with `gaspi_write_notify` (see `src/am.cc`,
+  `src/rma.cc`). Requests are limited by `GFC_CAF_GASPI_BUFFER_SIZE`
+  (default 16 MiB); chunking and an RDMA fast path for contiguous data
+  come later.
 - **Synchronisation.** `SYNC MEMORY` waits on all queues; `SYNC ALL` adds
   `gaspi_barrier`; `SYNC IMAGES` uses pairwise notification counters.
 - **Atomics, locks, events** use 64-bit GASPI atomics on heap words.
@@ -34,12 +38,20 @@ Living summary of the development plan. Decisions so far:
 | M0 | Build scripts, CMake, `caf`/`cafrun`, all entry points present | done |
 | M1 | init, finalize, image queries, `SYNC ALL`, `STOP`, `ERROR STOP` | done |
 | M2 | Symmetric heap, register/deregister, `SYNC MEMORY` | done (local) |
-| M3 | Accessors, active messages, get/send/transfer, `is_present` | next |
-| M4 | `SYNC IMAGES`, critical, locks, events, atomics | |
+| M3 | Accessors, active messages, get/send/transfer, `is_present` | done |
+| M4 | `SYNC IMAGES`, critical, locks, events, atomics | next |
 | M5 | Collectives, `RANDOM_INIT` | |
 | M6 | Teams | |
 | M7 | Failed and stopped images | |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | |
+
+## Launcher
+
+`cafrun -n N ./prog` starts the images itself instead of `gaspi_run`
+(which discards the output of all but the first image), forwards
+arguments, propagates the `ERROR STOP` code and reserves a free port
+range so that several jobs can run on one host (needs the GPI-2 patch in
+`patches/`).
 
 ## Testing
 
