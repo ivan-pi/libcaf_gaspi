@@ -1,0 +1,112 @@
+/* Internal declarations of libcaf_gaspi.
+   Copyright (C) 2026 The libcaf_gaspi authors.
+
+This file is part of libcaf_gaspi, a GASPI implementation of the GNU
+Fortran coarray runtime library.
+
+libcaf_gaspi is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3, or (at your option)
+any later version.
+
+libcaf_gaspi is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+Under Section 7 of GPL version 3, you are granted additional
+permissions described in the GCC Runtime Library Exception, version
+3.1, as published by the Free Software Foundation.
+
+You should have received a copy of the GNU General Public License and
+a copy of the GCC Runtime Library Exception along with this program;
+see the files COPYING and COPYING.RUNTIME respectively.  If not, see
+<http://www.gnu.org/licenses/>.  */
+
+#ifndef CAF_GASPI_H
+#define CAF_GASPI_H
+
+#include <GASPI.h>
+
+#include <cstddef>
+#include <cstdint>
+
+/* The library is built with hidden visibility; only the ABI entry
+   points declared in libcaf.h are exported.  */
+#pragma GCC visibility push(default)
+extern "C"
+{
+#include "libcaf.h"
+}
+#pragma GCC visibility pop
+
+namespace caf_gaspi
+{
+
+/* Segment that holds the symmetric heap of every image.  */
+constexpr gaspi_segment_id_t heap_segment = 0;
+
+/* Per-process runtime state.  */
+struct runtime_state
+{
+  gaspi_rank_t rank = 0;   /* 0-based GASPI rank.  */
+  gaspi_rank_t nranks = 0; /* Number of images.  */
+  bool initialized = false;
+  bool finalized = false;
+  /* True when started by our own launcher (cafrun), which reaps the
+     other images itself on error stop.  */
+  bool under_cafrun = false;
+};
+
+extern runtime_state state;
+
+/* Data behind a caf_token_t.  */
+struct token_data
+{
+  void *local = nullptr;            /* Local address of the data.  */
+  std::size_t size = 0;             /* Size in bytes.  */
+  gaspi_offset_t offset = 0;        /* Offset in heap_segment, if in_heap.  */
+  bool in_heap = false;             /* Lives in the symmetric heap.  */
+  bool owning = false;              /* Memory is owned by the token.  */
+  gfc_descriptor_t *desc = nullptr; /* Descriptor for arrays, or null.  */
+};
+
+inline token_data *
+to_token (caf_token_t t)
+{
+  return static_cast<token_data *> (t);
+}
+
+/* Error handling (error.cc).  */
+[[noreturn]] void fatal (const char *fmt, ...)
+    __attribute__ ((format (printf, 1, 2)));
+[[noreturn]] void not_implemented (const char *what);
+void check_gaspi (gaspi_return_t ret, const char *what);
+void report_error (int code, const char *msg, int *stat, char *errmsg,
+                   std::size_t errmsg_len);
+void set_success (int *stat, char *errmsg, std::size_t errmsg_len);
+[[noreturn]] void terminate_all (int exit_code);
+
+/* Symmetric heap (heap.cc).  */
+void heap_init (std::size_t bytes);
+void heap_finalize ();
+/* Returns false if the heap is exhausted.  */
+bool heap_alloc (std::size_t bytes, gaspi_offset_t *offset);
+void heap_free (gaspi_offset_t offset);
+void *heap_address (gaspi_offset_t offset);
+
+/* Compiler-generated accessors (accessor.cc).  */
+using accessor_t
+    = void (*) (void *, const int *, void **, int32_t *, void *, caf_token_t,
+                const size_t, size_t *, const size_t *);
+accessor_t get_accessor (int index);
+
+/* Synchronisation helpers (sync.cc).  */
+void wait_all_queues ();
+void barrier_all ();
+
+} // namespace caf_gaspi
+
+#define CAF_GASPI_CHECK(call) ::caf_gaspi::check_gaspi ((call), #call)
+
+#endif /* CAF_GASPI_H */
