@@ -61,6 +61,7 @@ struct runtime_state
   /* True when started by our own launcher (cafrun), which reaps the
      other images itself on error stop.  */
   bool under_cafrun = false;
+  int debug = 0; /* CAF_GASPI_DEBUG.  */
 };
 
 extern runtime_state state;
@@ -68,6 +69,9 @@ extern runtime_state state;
 /* Set up GASPI, the heap and the progress thread, without
    synchronising (init.cc).  */
 void start_runtime ();
+
+/* Size in bytes from environment variable NAME (suffix k, M or G).  */
+std::size_t size_from_env (const char *name, std::size_t default_size);
 
 /* Data behind a caf_token_t.  */
 struct token_data

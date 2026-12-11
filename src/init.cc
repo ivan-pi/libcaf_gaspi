@@ -47,7 +47,7 @@ namespace
 {
 
 /* Default size of the symmetric heap; override with
-   GFC_CAF_GASPI_HEAP_SIZE (bytes, optional suffix k, M or G).  */
+   CAF_GASPI_HEAP_SIZE (bytes, optional suffix k, M or G).  */
 constexpr std::size_t default_heap_size = std::size_t{ 256 } << 20;
 
 /* Machine file created when the program runs without a launcher.  */
@@ -56,31 +56,7 @@ std::string standalone_mfile;
 std::size_t
 heap_size_from_env ()
 {
-  const char *s = std::getenv ("GFC_CAF_GASPI_HEAP_SIZE");
-  if (s == nullptr || *s == '\0')
-    return default_heap_size;
-  char *end = nullptr;
-  unsigned long long n = std::strtoull (s, &end, 10);
-  switch (*end)
-    {
-    case 'g':
-    case 'G':
-      n <<= 10;
-      [[fallthrough]];
-    case 'm':
-    case 'M':
-      n <<= 10;
-      [[fallthrough]];
-    case 'k':
-    case 'K':
-      n <<= 10;
-      break;
-    case '\0':
-      break;
-    default:
-      fatal ("invalid GFC_CAF_GASPI_HEAP_SIZE '%s'", s);
-    }
-  return static_cast<std::size_t> (n);
+  return size_from_env ("CAF_GASPI_HEAP_SIZE", default_heap_size);
 }
 
 /* GPI-2 learns rank, number of ranks and the machine file from
@@ -178,8 +154,51 @@ caf_gaspi::start_runtime ()
   CAF_GASPI_CHECK (gaspi_proc_num (&state.nranks));
   state.initialized = true;
 
-  heap_init (heap_size_from_env ());
+  if (const char *d = std::getenv ("CAF_GASPI_DEBUG"); d != nullptr)
+    state.debug = static_cast<int> (std::strtol (d, nullptr, 10));
+  const std::size_t heap = heap_size_from_env ();
+  heap_init (heap);
   am_init ();
+  if (state.debug >= 1)
+    std::fprintf (stderr,
+                  "libcaf_gaspi: image %d of %d: heap %zu MiB, GPI-2 port "
+                  "base %s, launcher %s\n",
+                  static_cast<int> (state.rank) + 1,
+                  static_cast<int> (state.nranks), heap >> 20,
+                  std::getenv ("CAF_GASPI_PORT") != nullptr
+                      ? std::getenv ("CAF_GASPI_PORT")
+                      : "default",
+                  state.under_cafrun ? "cafrun" : "other");
+}
+
+std::size_t
+caf_gaspi::size_from_env (const char *name, std::size_t default_size)
+{
+  const char *s = std::getenv (name);
+  if (s == nullptr || *s == '\0')
+    return default_size;
+  char *end = nullptr;
+  unsigned long long n = std::strtoull (s, &end, 10);
+  switch (*end)
+    {
+    case 'g':
+    case 'G':
+      n <<= 10;
+      [[fallthrough]];
+    case 'm':
+    case 'M':
+      n <<= 10;
+      [[fallthrough]];
+    case 'k':
+    case 'K':
+      n <<= 10;
+      break;
+    case '\0':
+      break;
+    default:
+      fatal ("invalid %s '%s'", name, s);
+    }
+  return static_cast<std::size_t> (n);
 }
 
 extern "C" void

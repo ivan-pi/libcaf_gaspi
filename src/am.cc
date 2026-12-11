@@ -98,36 +98,16 @@ align_up (std::size_t n, std::size_t a)
   return (n + a - 1) / a * a;
 }
 
+/* CAF_GASPI_BUFFER_SIZE is an internal knob, not a documented option:
+   it goes away once large transfers are split into chunks.  */
 std::size_t
 buffer_size_from_env ()
 {
-  const char *s = std::getenv ("GFC_CAF_GASPI_BUFFER_SIZE");
-  if (s == nullptr || *s == '\0')
-    return default_buffer_size;
-  char *end = nullptr;
-  unsigned long long n = std::strtoull (s, &end, 10);
-  switch (*end)
-    {
-    case 'G':
-    case 'g':
-      n <<= 10;
-      [[fallthrough]];
-    case 'M':
-    case 'm':
-      n <<= 10;
-      [[fallthrough]];
-    case 'K':
-    case 'k':
-      n <<= 10;
-      break;
-    case '\0':
-      break;
-    default:
-      fatal ("invalid GFC_CAF_GASPI_BUFFER_SIZE '%s'", s);
-    }
+  const std::size_t n
+      = size_from_env ("CAF_GASPI_BUFFER_SIZE", default_buffer_size);
   if (n < 4 * header_bytes)
-    fatal ("GFC_CAF_GASPI_BUFFER_SIZE is too small");
-  return align_up (static_cast<std::size_t> (n), 64);
+    fatal ("CAF_GASPI_BUFFER_SIZE is too small");
+  return align_up (n, 64);
 }
 
 /* Reply layout: 8-byte length followed by the reply bytes.  */
@@ -139,7 +119,7 @@ send_reply (const am_header &hdr, const am_buffer &reply)
   const std::uint64_t len = reply.size ();
   if (sizeof len + len > hdr.reply_capacity || sizeof len + len > buffer_size)
     fatal ("reply of %lu bytes to image %d exceeds the communication "
-           "buffer; increase GFC_CAF_GASPI_BUFFER_SIZE",
+           "buffer; transfers this large are not supported yet",
            static_cast<unsigned long> (len), hdr.caller_image);
   std::memcpy (server, &len, sizeof len);
   if (len > 0)
@@ -253,7 +233,7 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload)
   const std::size_t reply_rel = align_up (header_bytes + payload.size (), 64);
   if (reply_rel + 64 > buffer_size)
     fatal ("request of %lu bytes exceeds the communication buffer; "
-           "increase GFC_CAF_GASPI_BUFFER_SIZE",
+           "transfers this large are not supported yet",
            static_cast<unsigned long> (payload.size ()));
 
   am_header hdr{};
