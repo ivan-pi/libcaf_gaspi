@@ -52,7 +52,7 @@ target_rank (int image_index, gaspi_rank_t *rank, const char *what, int *stat,
       *rank = state.rank;
       return true;
     }
-  if (image_index < 1 || std::cmp_greater (image_index, state.nranks))
+  if (!team_rank (*current_team, image_index, rank))
     {
       std::array<char, 96> msg{};
       std::snprintf (msg.data (), msg.size (), "%s: invalid image index %d",
@@ -60,7 +60,6 @@ target_rank (int image_index, gaspi_rank_t *rank, const char *what, int *stat,
       report_error (1, msg.data (), stat, errmsg, errmsg_len);
       return false;
     }
-  *rank = static_cast<gaspi_rank_t> (image_index - 1);
   return true;
 }
 

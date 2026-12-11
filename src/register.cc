@@ -25,6 +25,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -115,6 +116,14 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
       tok->offset = off;
       tok->in_heap = true;
       tok->owning = true;
+      if (current_team != &initial_team ()
+          && (type == CAF_REGTYPE_COARRAY_ALLOC
+              || type == CAF_REGTYPE_LOCK_ALLOC
+              || type == CAF_REGTYPE_EVENT_ALLOC))
+        {
+          current_team->allocated.push_back (tok);
+          tok->team = current_team;
+        }
       tok->local = heap_address (off);
       std::memset (tok->local, 0, bytes);
     }
@@ -163,7 +172,7 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
       /* DEALLOCATE of a coarray implies synchronisation of all images
          before the memory goes away.  */
       if (!state.finalized)
-        barrier_all ();
+        team_barrier (*current_team);
       heap_free (tok->offset);
     }
   else if (tok->owning)
@@ -172,6 +181,12 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
   tok->local = nullptr;
   tok->owning = false;
   tok->in_heap = false;
+  if (tok->team != nullptr)
+    {
+      auto &v = tok->team->allocated;
+      std::erase (v, tok);
+      tok->team = nullptr;
+    }
   if (tok->desc != nullptr)
     GFC_DESCRIPTOR_DATA (tok->desc) = nullptr;
 

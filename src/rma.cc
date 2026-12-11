@@ -303,18 +303,21 @@ image_to_rank (caf_token_t token, int image_index, gaspi_rank_t *rank,
       *rank = to_token (token)->callback_rank;
       return true;
     }
-  if ((team != nullptr && *team != nullptr) || team_number != nullptr)
-    not_implemented ("coindexed access with TEAM or TEAM_NUMBER");
-  if (image_index < 1 || std::cmp_greater (image_index, state.nranks))
+  const struct team *t = select_team (team, team_number);
+  if (t == nullptr)
+    {
+      report_error (1, "coindexed access: no such team", stat, nullptr, 0);
+      return false;
+    }
+  if (!team_rank (*t, image_index, rank))
     {
       std::array<char, 96> msg{};
       std::snprintf (msg.data (), msg.size (),
                      "coindexed access: invalid image index %d (1 to %d)",
-                     image_index, static_cast<int> (state.nranks));
+                     image_index, t->size ());
       report_error (1, msg.data (), stat, nullptr, 0);
       return false;
     }
-  *rank = static_cast<gaspi_rank_t> (image_index - 1);
   return true;
 }
 
@@ -759,7 +762,9 @@ _gfortran_caf_is_present_on_remote (caf_token_t token, const int image_index,
                                     const int present_index, void *add_data,
                                     const size_t add_data_size)
 {
-  if (token == nullptr)
+  /* Unregistered or deallocated coarrays are not present anywhere.  */
+  if (token == nullptr
+      || (!to_token (token)->in_heap && !to_token (token)->callback))
     return 0;
   gaspi_rank_t rank = 0;
   if (!image_to_rank (token, image_index, &rank, nullptr, nullptr, nullptr))
