@@ -21,6 +21,8 @@ Checks: >
   modernize-*,
   -modernize-use-trailing-return-type,
   -modernize-avoid-c-arrays,
+  -modernize-use-ranges,
+  -modernize-use-integer-sign-comparison,
   performance-*,
   -performance-enum-size,
   portability-*,
@@ -35,6 +37,7 @@ Checks: >
 # Disabled on purpose:
 # - reserved identifiers, C arrays, parameter order and non-const
 #   pointer parameters are dictated by the libcaf.h ABI;
+# - std::ranges and std::cmp_* are avoided: nvc++ 24 lacks them;
 # - the descriptor rank is a signed char by ABI;
 # - printf-style fatal() is checked by the format attribute;
 # - getenv/setenv/exit are only called while single-threaded.

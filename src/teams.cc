@@ -170,7 +170,7 @@ _gfortran_caf_form_team (int team_no, caf_team_t *team, int *new_index,
           const std::int64_t want = pairs[(2 * i) + 1];
           if (want == 0)
             continue;
-          if (want < 1 || std::cmp_greater (want, m))
+          if (want < 1 || static_cast<std::size_t> (want) > m)
             {
               report_error (1, "FORM TEAM: NEW_INDEX out of range", stat,
                             errmsg, errmsg_len);
@@ -203,8 +203,9 @@ _gfortran_caf_form_team (int team_no, caf_team_t *team, int *new_index,
   t->number = team_no;
   t->formed_in = current_team;
   t->members = siblings->at (team_no);
-  t->index = static_cast<int> (std::ranges::find (t->members, state.rank)
-                               - t->members.begin ());
+  t->index = static_cast<int> (
+      std::find (t->members.begin (), t->members.end (), state.rank)
+      - t->members.begin ());
   t->siblings = std::move (siblings);
   *team = t;
   set_success (stat, errmsg, errmsg_len);

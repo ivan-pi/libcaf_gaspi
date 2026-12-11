@@ -73,7 +73,10 @@ _gfortran_caf_register_accessor (const int hash, accessor_t accessor)
 extern "C" void
 _gfortran_caf_register_accessors_finish (void)
 {
-  std::ranges::sort (accessors, {}, &accessor_entry::hash);
+  std::sort (accessors.begin (), accessors.end (),
+             [] (const accessor_entry &a, const accessor_entry &b) {
+               return a.hash < b.hash;
+             });
   accessors_sorted = true;
 }
 
@@ -82,8 +85,9 @@ _gfortran_caf_get_remote_function_index (const int hash)
 {
   if (!accessors_sorted)
     _gfortran_caf_register_accessors_finish ();
-  auto it
-      = std::ranges::lower_bound (accessors, hash, {}, &accessor_entry::hash);
+  auto it = std::lower_bound (
+      accessors.begin (), accessors.end (), hash,
+      [] (const accessor_entry &a, int h) { return a.hash < h; });
   if (it == accessors.end () || it->hash != hash)
     fatal ("no accessor registered for hash %d", hash);
   return static_cast<int> (it - accessors.begin ());

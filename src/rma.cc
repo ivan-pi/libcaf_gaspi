@@ -199,50 +199,17 @@ get_desc (reader &r, full_descriptor *d, void *base)
     d->dim[i] = r.get<descriptor_dimension> ();
 }
 
-[[nodiscard]] std::size_t
-num_elements (const gfc_descriptor_t *d)
-{
-  std::size_t n = 1;
-  for (int i = 0; i < GFC_DESCRIPTOR_RANK (d); ++i)
-    {
-      const index_type e = GFC_DESCRIPTOR_EXTENT (d, i);
-      if (e <= 0)
-        return 0;
-      n *= static_cast<std::size_t> (e);
-    }
-  return n;
-}
-
 /* Copy the elements of D, in array element order, to OUT.  Each
    element has elem_len bytes; consecutive elements are span bytes
    apart times the stride.  */
 void
 pack (const gfc_descriptor_t *d, char *out)
 {
-  const int rank = GFC_DESCRIPTOR_RANK (d);
   const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
-  const std::size_t n = num_elements (d);
-  const char *base = static_cast<const char *> (d->base_addr);
-  if (rank == 0)
-    {
-      std::memcpy (out, base, elem);
-      return;
-    }
-  std::array<index_type, GFC_MAX_DIMENSIONS> idx{};
-  for (std::size_t k = 0; k < n; ++k)
-    {
-      index_type off = 0;
-      for (int i = 0; i < rank; ++i)
-        off += idx[static_cast<std::size_t> (i)] * d->dim[i]._stride;
-      std::memcpy (out + (k * elem), base + (off * d->span), elem);
-      for (int i = 0; i < rank; ++i)
-        {
-          auto &j = idx[static_cast<std::size_t> (i)];
-          if (++j < GFC_DESCRIPTOR_EXTENT (d, i))
-            break;
-          j = 0;
-        }
-    }
+  for_each_element (d, [&] (const char *p) {
+    std::memcpy (out, p, elem);
+    out += elem;
+  });
 }
 
 /* Make D describe a contiguous array with the given bounds.  */
@@ -444,7 +411,7 @@ handle_get (int caller_image, char *payload, std::size_t size)
       gfc_descriptor_t *d = as_desc (&dst);
       const int rank = GFC_DESCRIPTOR_RANK (d);
       const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
-      const std::size_t n = num_elements (d);
+      const std::size_t n = count_elements (d);
       w.put (static_cast<std::uint64_t> (dst_charlen));
       w.put (dst.dtype);
       for (int i = 0; i < rank; ++i)
@@ -656,7 +623,7 @@ remote_send (gaspi_rank_t rank, caf_token_t token,
           w.put (opt_src_desc->dim[i]._ubound);
         }
       const std::size_t bytes
-          = num_elements (opt_src_desc) * GFC_DESCRIPTOR_SIZE (opt_src_desc);
+          = count_elements (opt_src_desc) * GFC_DESCRIPTOR_SIZE (opt_src_desc);
       w.put (static_cast<std::uint64_t> (bytes));
       w.align ();
       if (bytes > 0)

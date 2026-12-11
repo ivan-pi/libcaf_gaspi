@@ -66,6 +66,10 @@ namespace caf_gaspi
 namespace
 {
 
+/* integer(16) and unsigned(16); a GNU extension, also in Clang.  */
+__extension__ using int128 = __int128;
+__extension__ using uint128 = unsigned __int128;
+
 constexpr gaspi_segment_id_t coll_segment = 3;
 
 std::size_t slot_size = 0;
@@ -180,52 +184,6 @@ allreduce (char *data, std::size_t count, std::size_t elem,
 elem_size (const gfc_descriptor_t *d)
 {
   return GFC_DESCRIPTOR_SIZE (d);
-}
-
-[[nodiscard]] std::size_t
-count_elements (const gfc_descriptor_t *d)
-{
-  std::size_t n = 1;
-  for (int i = 0; i < GFC_DESCRIPTOR_RANK (d); ++i)
-    {
-      const index_type e = GFC_DESCRIPTOR_EXTENT (d, i);
-      if (e <= 0)
-        return 0;
-      n *= static_cast<std::size_t> (e);
-    }
-  return n;
-}
-
-/* Visit the address of every element in array element order.  */
-template <typename F>
-void
-for_each_element (const gfc_descriptor_t *d, F f)
-{
-  const int rank = GFC_DESCRIPTOR_RANK (d);
-  char *base = static_cast<char *> (d->base_addr);
-  if (rank == 0)
-    {
-      f (base);
-      return;
-    }
-  const std::size_t n = count_elements (d);
-  const index_type span
-      = d->span != 0 ? d->span : static_cast<index_type> (elem_size (d));
-  std::array<index_type, GFC_MAX_DIMENSIONS> idx{};
-  for (std::size_t k = 0; k < n; ++k)
-    {
-      index_type off = 0;
-      for (int i = 0; i < rank; ++i)
-        off += idx[static_cast<std::size_t> (i)] * d->dim[i]._stride;
-      f (base + (off * span));
-      for (int i = 0; i < rank; ++i)
-        {
-          auto &j = idx[static_cast<std::size_t> (i)];
-          if (++j < GFC_DESCRIPTOR_EXTENT (d, i))
-            break;
-          j = 0;
-        }
-    }
 }
 
 /* Pack A, run the allreduce, unpack.  With a RESULT_IMAGE, A on the
@@ -343,7 +301,7 @@ select_reduction (const gfc_descriptor_t *a, reduction r, int a_len)
         case 8:
           return arith<std::int64_t> (r);
         case 16:
-          return arith<__int128> (r);
+          return arith<int128> (r);
         default:
           break;
         }
@@ -360,7 +318,7 @@ select_reduction (const gfc_descriptor_t *a, reduction r, int a_len)
         case 8:
           return arith<std::uint64_t> (r);
         case 16:
-          return arith<unsigned __int128> (r);
+          return arith<uint128> (r);
         default:
           break;
         }

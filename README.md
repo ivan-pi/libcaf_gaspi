@@ -21,7 +21,8 @@ with a "not implemented yet" message. See the [project plan](docs/plan.md) for t
 
 ## Requirements
 
-- GCC >= 16 (C++ and Fortran)
+- gfortran >= 16, and a C++20 compiler for the library (tested with
+  GCC 16.2, Clang 20 and NVIDIA nvc++ 24.1)
 - GPI-2 >= 1.8
 - CMake >= 3.20, pkg-config
 
@@ -77,7 +78,9 @@ pre-commit run --all-files    # clang-format, clang-tidy, whitespace checks
 ```
 
 clang-tidy reads `build/compile_commands.json`, so configure the build
-first.
+first. Configure with `-DCAF_GASPI_WERROR=ON` to make the strict warning
+set (`-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion` and more)
+fatal; GCC and Clang builds are warning-free.
 
 ## License
 

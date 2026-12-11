@@ -31,6 +31,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <sched.h>
 #include <time.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -103,6 +104,70 @@ struct token_data
 to_token (caf_token_t t)
 {
   return static_cast<token_data *> (t);
+}
+
+/* Array descriptors.  */
+
+/* Number of elements of the array described by D (1 for a scalar).  */
+[[nodiscard]] inline std::size_t
+count_elements (const gfc_descriptor_t *d)
+{
+  std::size_t n = 1;
+  for (int i = 0; i < GFC_DESCRIPTOR_RANK (d); ++i)
+    {
+      const index_type e = GFC_DESCRIPTOR_EXTENT (d, i);
+      if (e <= 0)
+        return 0;
+      n *= static_cast<std::size_t> (e);
+    }
+  return n;
+}
+
+/* Call F with the address of every element of D in array element order.
+ */
+template <typename F>
+void
+for_each_element (const gfc_descriptor_t *d, F f)
+{
+  char *base = static_cast<char *> (d->base_addr);
+  const int rank = GFC_DESCRIPTOR_RANK (d);
+  if (rank == 0)
+    {
+      f (base);
+      return;
+    }
+  const index_type span
+      = d->span != 0 ? d->span
+                     : static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d));
+  std::array<index_type, GFC_MAX_DIMENSIONS> extent{};
+  std::array<index_type, GFC_MAX_DIMENSIONS> stride{};
+  const auto r = static_cast<std::size_t> (rank);
+  for (std::size_t i = 0; i < r; ++i)
+    {
+      extent[i] = d->dim[i]._ubound + 1 - d->dim[i].lower_bound;
+      stride[i] = d->dim[i]._stride * span;
+      if (extent[i] <= 0)
+        return;
+    }
+  std::size_t n = 1;
+  for (std::size_t i = 0; i < r; ++i)
+    n *= static_cast<std::size_t> (extent[i]);
+  for (std::size_t k = 0; k < n; ++k)
+    {
+      /* Element K's position, from its linear index.  Carrying a
+         multi-index from one element to the next (an odometer) is
+         faster, but nvc++ 24.1 at -O2 miscompiles every variant of it
+         tried (the last element is read one stride too far).  */
+      index_type off = 0;
+      std::size_t q = k;
+      for (std::size_t i = 0; i < r; ++i)
+        {
+          const auto e = static_cast<std::size_t> (extent[i]);
+          off += static_cast<index_type> (q % e) * stride[i];
+          q /= e;
+        }
+      f (base + off);
+    }
 }
 
 /* Teams (teams.cc).  A team lists its images' GASPI ranks in image
