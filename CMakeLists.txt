@@ -6,15 +6,15 @@ project(libcaf_gaspi VERSION 0.1.0 LANGUAGES C CXX Fortran)
 
 include(GNUInstallDirs)
 
-# Only the GCC 16 coarray ABI (accessor based) is supported.
-foreach(lang CXX Fortran)
-  if(NOT CMAKE_${lang}_COMPILER_ID STREQUAL "GNU"
-     OR CMAKE_${lang}_COMPILER_VERSION VERSION_LESS 16)
-    message(FATAL_ERROR
-      "libcaf_gaspi needs GCC >= 16 for ${lang}, found "
-      "${CMAKE_${lang}_COMPILER_ID} ${CMAKE_${lang}_COMPILER_VERSION}")
-  endif()
-endforeach()
+# Only the GCC 16 coarray ABI (accessor based) is supported, so the
+# Fortran compiler must be gfortran >= 16.  The library itself is plain
+# C++20 behind a C ABI and may be built with another C++ compiler.
+if(NOT CMAKE_Fortran_COMPILER_ID STREQUAL "GNU"
+   OR CMAKE_Fortran_COMPILER_VERSION VERSION_LESS 16)
+  message(FATAL_ERROR
+    "libcaf_gaspi needs gfortran >= 16, found "
+    "${CMAKE_Fortran_COMPILER_ID} ${CMAKE_Fortran_COMPILER_VERSION}")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,7 @@ endif()
 option(CAF_GASPI_USE_GPI2_DEBUG
   "Link libGPI2-dbg (argument checking) instead of libGPI2" OFF)
 option(CAF_GASPI_ENABLE_ASAN "Build with AddressSanitizer" OFF)
+option(CAF_GASPI_WERROR "Treat compiler warnings as errors" OFF)
 option(CAF_GASPI_ENABLE_LTO
   "Link-time optimisation, so small helpers inline across files" ON)
 option(BUILD_TESTING "Build the tests" ON)

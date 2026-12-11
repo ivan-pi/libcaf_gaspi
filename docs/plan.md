@@ -49,6 +49,22 @@ Living summary of the development plan. Decisions so far:
 | M7 | Failed and stopped images | |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | |
 
+## Performance backlog (M8)
+
+- Direct `gaspi_read`/`gaspi_write` for plain contiguous coarray data,
+  skipping the request/reply round trip; batching; more GASPI queues.
+- libfabric `shm` build of GPI-2 for single-node runs.
+- Benchmark the collectives (later). Vectorise the local reduction step
+  (`#pragma omp simd` or auto-vectorisation with `-march`), and use
+  bandwidth-optimal algorithms for large arrays: reduce-scatter plus
+  allgather (Rabenseifner) or a pipelined ring instead of the binomial
+  tree.
+- Strided packing: copy contiguous runs with one `memcpy` each. Optional
+  experiment: non-temporal loads and stores (hard to exploit in
+  practice).
+- Keep the library single-threaded apart from the progress thread, so it
+  does not compete with users' OpenMP.
+
 ## Runtime options
 
 User-facing environment variables are kept to the minimum:
