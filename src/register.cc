@@ -37,7 +37,7 @@ namespace
 
 /* Allocations that every image performs together, and so can live in
    the symmetric heap.  */
-bool
+[[nodiscard]] bool
 is_collective (caf_register_t type)
 {
   switch (type)
@@ -58,7 +58,7 @@ is_collective (caf_register_t type)
 /* Bytes needed for SIZE elements of TYPE.  Locks and events are
    counted in elements; each gets a 64-bit word so that GASPI atomics
    can operate on it.  */
-std::size_t
+[[nodiscard]] std::size_t
 bytes_for (std::size_t size, caf_register_t type)
 {
   switch (type)
@@ -89,14 +89,13 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
      main calls _gfortran_caf_init.  */
   start_runtime ();
 
-  token_data *tok = nullptr;
-  if (type == CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY)
-    tok = to_token (*token);
-  else
-    {
-      tok = new token_data;
-      *token = tok;
-    }
+  token_data *const tok = [&] {
+    if (type == CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY)
+      return to_token (*token);
+    auto *t = new token_data;
+    *token = t;
+    return t;
+  }();
 
   const std::size_t bytes = bytes_for (size, type);
   tok->size = bytes;

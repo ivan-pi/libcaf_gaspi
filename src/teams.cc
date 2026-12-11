@@ -42,7 +42,7 @@ namespace caf_gaspi
 
 team *current_team = nullptr;
 
-team &
+[[nodiscard]] team &
 initial_team ()
 {
   static team t;
@@ -61,16 +61,7 @@ teams_init ()
   current_team = &t;
 }
 
-bool
-team_rank (const team &t, int image_index, gaspi_rank_t *rank)
-{
-  if (image_index < 1 || image_index > t.size ())
-    return false;
-  *rank = t.members[static_cast<std::size_t> (image_index - 1)];
-  return true;
-}
-
-const team *
+[[nodiscard]] const team *
 select_team (const caf_team_t *team_var, const int *team_number)
 {
   if (team_var != nullptr && *team_var != nullptr)
@@ -101,7 +92,7 @@ select_team (const caf_team_t *team_var, const int *team_number)
 namespace
 {
 
-team *
+[[nodiscard]] team *
 as_team (caf_team_t t)
 {
   return static_cast<team *> (t);

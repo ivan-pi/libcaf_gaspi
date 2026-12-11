@@ -86,13 +86,13 @@ std::thread *progress_thread = nullptr;
 std::mutex client_mutex;
 thread_local bool on_progress_thread = false;
 
-std::size_t
+[[nodiscard]] std::size_t
 area_offset (std::size_t area)
 {
   return area * buffer_size;
 }
 
-std::size_t
+[[nodiscard]] std::size_t
 align_up (std::size_t n, std::size_t a)
 {
   return (n + a - 1) / a * a;
@@ -100,7 +100,7 @@ align_up (std::size_t n, std::size_t a)
 
 /* CAF_GASPI_BUFFER_SIZE is an internal knob, not a documented option:
    it goes away once large transfers are split into chunks.  */
-std::size_t
+[[nodiscard]] std::size_t
 buffer_size_from_env ()
 {
   const std::size_t n
@@ -204,7 +204,7 @@ am_finalize ()
   progress_thread = nullptr;
 }
 
-am_buffer
+[[nodiscard]] am_buffer
 am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload)
 {
   if (rank == state.rank)

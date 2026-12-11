@@ -42,20 +42,21 @@ namespace
 
 constexpr std::size_t heap_alignment = 64;
 
-char *heap_base = nullptr;
 std::size_t heap_size = 0;
 /* Free blocks, offset -> size, coalesced.  */
 std::map<gaspi_offset_t, std::size_t> free_blocks;
 /* Allocated blocks, offset -> size.  */
 std::map<gaspi_offset_t, std::size_t> used_blocks;
 
-std::size_t
+[[nodiscard]] std::size_t
 align_up (std::size_t n)
 {
   return (n + heap_alignment - 1) & ~(heap_alignment - 1);
 }
 
 } // namespace
+
+char *heap_base = nullptr;
 
 void
 heap_init (std::size_t bytes)
@@ -80,7 +81,7 @@ heap_finalize ()
   heap_base = nullptr;
 }
 
-bool
+[[nodiscard]] bool
 heap_alloc (std::size_t bytes, gaspi_offset_t *offset)
 {
   const std::size_t need = align_up (bytes == 0 ? 1 : bytes);
@@ -133,13 +134,7 @@ heap_free (gaspi_offset_t offset)
   free_blocks.emplace (start, size);
 }
 
-void *
-heap_address (gaspi_offset_t offset)
-{
-  return heap_base + offset;
-}
-
-bool
+[[nodiscard]] bool
 heap_contains (const void *p, gaspi_offset_t *offset)
 {
   const auto *c = static_cast<const char *> (p);

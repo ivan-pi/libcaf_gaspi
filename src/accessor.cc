@@ -51,7 +51,7 @@ bool accessors_sorted = false;
 
 } // namespace
 
-accessor_t
+[[nodiscard]] accessor_t
 get_accessor (int index)
 {
   if (index < 0 || static_cast<std::size_t> (index) >= accessors.size ())

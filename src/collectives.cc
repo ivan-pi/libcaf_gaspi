@@ -31,13 +31,23 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
    value.
 
    Data moves through segment coll_segment, split into equal slots:
-   one to stage outgoing data, one per tree level for incoming partial
-   results, and one for the broadcast.  A message is a gaspi_write_notify
-   into the partner's slot, notification id = slot.  Large arrays are
-   processed in chunks of one slot.  A slot is never overwritten before
-   it has been consumed: in the next chunk or collective an image only
-   sends again after it has received the broadcast of the previous one,
-   which its partner sends only after consuming the slot.  */
+   one to stage outgoing data and, for every sending image S, one for
+   partial results from S (reduce) and one for results from S
+   (broadcast).  A message is a gaspi_write_notify into the receiver's
+   slot for the sender, notification id = slot.  Large arrays are
+   processed in chunks of one slot.
+
+   Slots per sender matter because consecutive collectives may run in
+   different teams with different trees: an image that has finished a
+   collective in one team may already send for the next collective
+   (e.g. in the parent team) to an image that is still waiting for a
+   message of the previous one from another sender.
+
+   A slot is never overwritten before it has been consumed: a sender
+   writes again to the same reduce slot only in a later chunk or
+   collective, after it has received that operation's broadcast, which
+   requires the receiver to have consumed the slot; and the receiver
+   consumes a broadcast before it sends anything for the next one.  */
 
 #include "caf_gaspi.h"
 
@@ -57,25 +67,23 @@ namespace
 {
 
 constexpr gaspi_segment_id_t coll_segment = 3;
-constexpr std::size_t coll_segment_size = std::size_t{ 8 } << 20;
 
 std::size_t slot_size = 0;
-std::size_t num_levels = 0;
 char *coll_base = nullptr;
 
 constexpr std::size_t send_slot = 0;
-std::size_t
-level_slot (std::size_t level)
+[[nodiscard]] std::size_t
+reduce_slot (gaspi_rank_t sender)
 {
-  return 1 + level;
+  return 1 + std::size_t{ sender };
 }
-std::size_t
-bcast_slot ()
+[[nodiscard]] std::size_t
+bcast_slot (gaspi_rank_t sender)
 {
-  return 1 + num_levels;
+  return 1 + std::size_t{ state.nranks } + sender;
 }
 
-char *
+[[nodiscard]] char *
 slot_ptr (std::size_t slot)
 {
   return coll_base + (slot * slot_size);
@@ -98,7 +106,7 @@ send_to (gaspi_rank_t rank, std::size_t slot, const char *data,
   CAF_GASPI_CHECK (gaspi_wait (main_queue, GASPI_BLOCK));
 }
 
-const char *
+[[nodiscard]] const char *
 receive (std::size_t slot)
 {
   const auto id = static_cast<gaspi_notification_id_t> (slot);
@@ -140,36 +148,41 @@ allreduce (char *data, std::size_t count, std::size_t elem,
       const std::size_t bytes = m * elem;
 
       /* Reduce towards rank 0.  */
-      std::size_t level = 0;
       std::size_t mask = 1;
-      for (; mask < n; mask <<= 1, ++level)
+      for (; mask < n; mask <<= 1)
         {
           if ((me & mask) != 0)
             {
-              send_to (t.members[me - mask], level_slot (level), chunk, bytes);
+              send_to (t.members[me - mask], reduce_slot (state.rank), chunk,
+                       bytes);
               break;
             }
           if (me + mask < n)
-            combine (chunk, receive (level_slot (level)), m);
+            combine (chunk, receive (reduce_slot (t.members[me + mask])), m);
         }
       /* Broadcast back down the same tree.  */
       if (me != 0)
-        std::memcpy (chunk, receive (bcast_slot ()), bytes);
+        {
+          /* The parent clears the lowest set bit of our index.  */
+          const std::size_t parent = me & (me - 1);
+          std::memcpy (chunk, receive (bcast_slot (t.members[parent])), bytes);
+        }
       for (mask >>= 1; mask > 0; mask >>= 1)
         if (me + mask < n && (me & mask) == 0)
-          send_to (t.members[me + mask], bcast_slot (), chunk, bytes);
+          send_to (t.members[me + mask], bcast_slot (state.rank), chunk,
+                   bytes);
     }
 }
 
 /* --- Packing of (possibly strided) arrays.  --- */
 
-std::size_t
+[[nodiscard]] std::size_t
 elem_size (const gfc_descriptor_t *d)
 {
   return GFC_DESCRIPTOR_SIZE (d);
 }
 
-std::size_t
+[[nodiscard]] std::size_t
 count_elements (const gfc_descriptor_t *d)
 {
   std::size_t n = 1;
@@ -236,7 +249,7 @@ collective (gfc_descriptor_t *a, std::size_t elem, const combiner &combine,
 }
 
 template <typename T, typename Op>
-combiner
+[[nodiscard]] combiner
 typed (Op op)
 {
   return [op] (char *dst, const char *src, std::size_t count) {
@@ -260,7 +273,7 @@ enum class reduction
 };
 
 template <typename T>
-combiner
+[[nodiscard]] combiner
 arith (reduction r)
 {
   switch (r)
@@ -276,7 +289,7 @@ arith (reduction r)
 }
 
 template <typename T>
-combiner
+[[nodiscard]] combiner
 complex_sum ()
 {
   return typed<std::complex<T>> (
@@ -284,7 +297,7 @@ complex_sum ()
 }
 
 /* Fortran character comparison of equal-length strings of KIND.  */
-combiner
+[[nodiscard]] combiner
 character (reduction r, std::size_t len, std::size_t kind)
 {
   return [r, len, kind] (char *dst, const char *src, std::size_t count) {
@@ -312,7 +325,7 @@ character (reduction r, std::size_t len, std::size_t kind)
   };
 }
 
-combiner
+[[nodiscard]] combiner
 select_reduction (const gfc_descriptor_t *a, reduction r, int a_len)
 {
   const std::size_t size = elem_size (a);
@@ -389,7 +402,7 @@ select_reduction (const gfc_descriptor_t *a, reduction r, int a_len)
          static_cast<int> (GFC_DESCRIPTOR_TYPE (a)), size);
 }
 
-bool
+[[nodiscard]] bool
 check_result_image (int result_image, int *stat, char *errmsg,
                     size_t errmsg_len)
 {
@@ -419,7 +432,7 @@ constexpr int caf_arg_value = 1 << 2;
 using user_op = void *(*)(void *, void *);
 
 template <typename T>
-combiner
+[[nodiscard]] combiner
 user_by_ref (user_op op)
 {
   return typed<T> ([op] (T x, T y) {
@@ -430,7 +443,7 @@ user_by_ref (user_op op)
 }
 
 template <typename T>
-combiner
+[[nodiscard]] combiner
 user_by_value (user_op op)
 {
   return typed<T> ([op] (T x, T y) {
@@ -440,7 +453,7 @@ user_by_value (user_op op)
   });
 }
 
-combiner
+[[nodiscard]] combiner
 user_combiner (const gfc_descriptor_t *a, user_op op, int flags)
 {
   const std::size_t size = elem_size (a);
@@ -491,9 +504,19 @@ user_combiner (const gfc_descriptor_t *a, user_op op, int flags)
 void
 collectives_init ()
 {
-  num_levels = static_cast<std::size_t> (
-      std::bit_width (static_cast<unsigned> (state.nranks)));
-  slot_size = coll_segment_size / (num_levels + 2) / 64 * 64;
+  /* One staging slot and two slots per image, each 64 KiB to 1 MiB.  */
+  const std::size_t slots = 1 + (2 * std::size_t{ state.nranks });
+  slot_size = std::clamp<std::size_t> ((std::size_t{ 16 } << 20) / slots,
+                                       std::size_t{ 64 } << 10,
+                                       std::size_t{ 1 } << 20)
+              / 64 * 64;
+  const std::size_t coll_segment_size = slots * slot_size;
+  gaspi_number_t max_notifications = 0;
+  CAF_GASPI_CHECK (gaspi_notification_num (&max_notifications));
+  if (max_notifications < slots)
+    fatal ("GPI-2 supports only %u notifications, too few for %u images",
+           static_cast<unsigned> (max_notifications),
+           static_cast<unsigned> (state.nranks));
   CAF_GASPI_CHECK (gaspi_segment_create (coll_segment, coll_segment_size,
                                          GASPI_GROUP_ALL, GASPI_BLOCK,
                                          GASPI_MEM_UNINITIALIZED));
@@ -502,7 +525,7 @@ collectives_init ()
   coll_base = static_cast<char *> (p);
 }
 
-std::uint64_t
+[[nodiscard]] std::uint64_t
 sum_u64 (std::uint64_t value)
 {
   allreduce (reinterpret_cast<char *> (&value), 1, sizeof value,
@@ -518,7 +541,7 @@ team_allreduce_barrier (const team &t)
   allreduce (nullptr, 0, 1, [] (char *, const char *, std::size_t) {}, t);
 }
 
-std::vector<std::int64_t>
+[[nodiscard]] std::vector<std::int64_t>
 team_sum_i64 (const team &t, std::vector<std::int64_t> values)
 {
   allreduce (reinterpret_cast<char *> (values.data ()), values.size (),

@@ -62,14 +62,14 @@ constexpr std::size_t payload_alignment = 16;
 /* Accessors are registered with the getter type; cast through a generic
    function pointer type to call them with their actual type.  */
 template <typename T>
-T
+[[nodiscard]] T
 accessor_as (int index)
 {
   return reinterpret_cast<T> (
       reinterpret_cast<void (*) ()> (get_accessor (index)));
 }
 
-gfc_descriptor_t *
+[[nodiscard]] gfc_descriptor_t *
 as_desc (full_descriptor *d)
 {
   return reinterpret_cast<gfc_descriptor_t *> (d);
@@ -109,7 +109,7 @@ public:
   }
 
   /* Reserve N bytes and return their position.  */
-  std::size_t
+  [[nodiscard]] std::size_t
   reserve (std::size_t n)
   {
     const std::size_t pos = buf_.size ();
@@ -117,7 +117,7 @@ public:
     return pos;
   }
 
-  char *
+  [[nodiscard]] char *
   at (std::size_t pos)
   {
     return buf_.data () + pos;
@@ -141,7 +141,7 @@ public:
   reader (char *base, std::size_t size) : base_ (base), size_ (size) {}
 
   template <typename T>
-  T
+  [[nodiscard]] T
   get ()
   {
     T v;
@@ -149,7 +149,7 @@ public:
     return v;
   }
 
-  char *
+  [[nodiscard]] char *
   take (std::size_t n)
   {
     if (pos_ + n > size_)
@@ -199,7 +199,7 @@ get_desc (reader &r, full_descriptor *d, void *base)
     d->dim[i] = r.get<descriptor_dimension> ();
 }
 
-std::size_t
+[[nodiscard]] std::size_t
 num_elements (const gfc_descriptor_t *d)
 {
   std::size_t n = 1;
@@ -274,13 +274,13 @@ struct location
   bool absolute;
 };
 
-bool
+[[nodiscard]] bool
 is_callback (caf_token_t token)
 {
   return token != nullptr && to_token (token)->callback;
 }
 
-location
+[[nodiscard]] location
 token_location (caf_token_t token)
 {
   token_data *t = to_token (token);
@@ -294,7 +294,7 @@ token_location (caf_token_t token)
 
 /* Map IMAGE_INDEX to a rank, or report an error.  Requests through a
    callback token go to the image that made the outer request.  */
-bool
+[[nodiscard]] bool
 image_to_rank (caf_token_t token, int image_index, gaspi_rank_t *rank,
                int *stat, caf_team_t *team, const int *team_number)
 {
@@ -347,7 +347,7 @@ struct common_part
   void *add_data;
 };
 
-common_part
+[[nodiscard]] common_part
 get_common (reader &r)
 {
   common_part c{};
@@ -372,7 +372,7 @@ get_common (reader &r)
 /* The token passed to an accessor.  When the accessor makes a coarray
    call with it, the call goes to the calling image and refers to its
    add_data there (which may contain pointers valid only there).  */
-token_data
+[[nodiscard]] token_data
 callback_token (const common_part &c, int caller_image)
 {
   token_data t;
@@ -406,7 +406,7 @@ struct get_result
 
 /* --- Handlers, run on the image that owns the data.  --- */
 
-am_buffer
+[[nodiscard]] am_buffer
 handle_get (int caller_image, char *payload, std::size_t size)
 {
   reader r (payload, size);
@@ -485,7 +485,7 @@ handle_get (int caller_image, char *payload, std::size_t size)
   return std::move (w.buffer ());
 }
 
-am_buffer
+[[nodiscard]] am_buffer
 handle_send (int caller_image, char *payload, std::size_t size)
 {
   reader r (payload, size);
@@ -537,7 +537,7 @@ handle_send (int caller_image, char *payload, std::size_t size)
   return {};
 }
 
-am_buffer
+[[nodiscard]] am_buffer
 handle_is_present (int caller_image, char *payload, std::size_t size)
 {
   reader r (payload, size);
@@ -563,7 +563,7 @@ handle_is_present (int caller_image, char *payload, std::size_t size)
 /* --- Client side.  --- */
 
 /* Run a getter on RANK and return the serialised result.  */
-get_result
+[[nodiscard]] get_result
 remote_get (gaspi_rank_t rank, caf_token_t token,
             const gfc_descriptor_t *opt_src_desc,
             const size_t *opt_src_charlen, size_t dst_size,
@@ -573,15 +573,18 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
 {
   writer w;
   put_common (w, token_location (token), accessor, add_data, add_data_size);
-  std::uint32_t flags = 0;
-  if (opt_src_desc != nullptr)
-    flags |= has_src_desc;
-  if (opt_src_charlen != nullptr)
-    flags |= has_src_charlen;
-  if (opt_dst_charlen != nullptr)
-    flags |= has_dst_charlen;
-  if (want_array)
-    flags |= dst_is_array;
+  const std::uint32_t flags = [&] {
+    std::uint32_t f = 0;
+    if (opt_src_desc != nullptr)
+      f |= has_src_desc;
+    if (opt_src_charlen != nullptr)
+      f |= has_src_charlen;
+    if (opt_dst_charlen != nullptr)
+      f |= has_dst_charlen;
+    if (want_array)
+      f |= dst_is_array;
+    return f;
+  }();
   w.put (flags);
   w.put (static_cast<std::uint64_t> (dst_size));
   w.put (static_cast<std::uint64_t> (
@@ -624,15 +627,18 @@ remote_send (gaspi_rank_t rank, caf_token_t token,
 {
   writer w;
   put_common (w, token_location (token), accessor, add_data, add_data_size);
-  std::uint32_t flags = 0;
-  if (opt_dst_desc != nullptr)
-    flags |= has_dst_desc;
-  if (opt_dst_charlen != nullptr)
-    flags |= has_dst_charlen;
-  if (opt_src_charlen != nullptr)
-    flags |= has_src_charlen;
-  if (opt_src_desc != nullptr)
-    flags |= src_is_array;
+  const std::uint32_t flags = [&] {
+    std::uint32_t f = 0;
+    if (opt_dst_desc != nullptr)
+      f |= has_dst_desc;
+    if (opt_dst_charlen != nullptr)
+      f |= has_dst_charlen;
+    if (opt_src_charlen != nullptr)
+      f |= has_src_charlen;
+    if (opt_src_desc != nullptr)
+      f |= src_is_array;
+    return f;
+  }();
   w.put (flags);
   w.put (static_cast<std::uint64_t> (
       opt_dst_charlen != nullptr ? *opt_dst_charlen : 0));
@@ -715,7 +721,7 @@ store_result (const get_result &res, void **dst_data,
 
 } // namespace
 
-am_buffer
+[[nodiscard]] am_buffer
 am_handle (am_kind kind, int caller_image, char *payload, std::size_t size)
 {
   switch (kind)
