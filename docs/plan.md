@@ -37,9 +37,13 @@ Living summary of the development plan. Decisions so far:
   status word per image, which an image sets on all others with GASPI
   atomics when it stops or executes `FAIL IMAGE`; images that die
   silently are found with `gaspi_proc_ping` while someone waits for
-  them. `SYNC ALL`, `SYNC IMAGES`, `SYNC TEAM` and normal termination are
-  pairwise notification protocols that stop waiting for such images
-  and report `STAT_STOPPED_IMAGE` / `STAT_FAILED_IMAGE`. Coindexed
+  them. `SYNC ALL` and `SYNC TEAM` are a dissemination barrier
+  (log2 n rounds of GASPI notifications whose values carry a count and
+  the stopped/failed status found so far); `SYNC IMAGES` is pairwise.
+  Both stop waiting for such images and report `STAT_STOPPED_IMAGE` /
+  `STAT_FAILED_IMAGE`. Normal termination waits on the status table.
+  SYNC ALL costs about 15/40/120 µs on 2/4/8 images with the TCP device,
+  no more than `gaspi_barrier`. Coindexed
   access to a stopped or failed image returns `STAT_STOPPED_IMAGE` /
   `STAT_FAILED_IMAGE` (or terminates without `STAT=`). Collectives
   carry a status word with every message, so a failure found anywhere
