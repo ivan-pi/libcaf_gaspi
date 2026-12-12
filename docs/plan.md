@@ -65,7 +65,7 @@ Living summary of the development plan. Decisions so far:
 | M5 | Collectives, `RANDOM_INIT` | done |
 | M6 | Teams | done |
 | M7 | Failed and stopped images | done |
-| M8 | Performance of inter-node communication: RDMA fast path, benchmarks | next |
+| M8 | Performance of inter-node communication | in progress |
 
 ## M9 (optional): introspection module
 
@@ -101,20 +101,21 @@ Not included: benchmarks (a separate driver program) and statistics
 
 ## Performance backlog (M8)
 
-Scheduled next, in this order, once PRs 4-6 are merged (measured with
-`bench/cafgbs.f90` against the GPI-2 micro-benchmarks, 2 images):
+Measured with `bench/cafgbs.f90` against the GPI-2 micro-benchmarks
+(2 images):
 
-1. RDMA fast path: plain contiguous coarray data goes by direct
-   `gaspi_write`/`gaspi_read` instead of a request to the target's
-   progress thread. An 8-byte put costs 30 µs on TCP (raw write 15 µs)
-   and 2.0 µs on libfabric shm (raw 0.4 µs) after PR 4.
-2. Large transfers: 512 KB still takes 300-380 µs against 40-65 µs raw
-   after PR 4's memcpy fast path; covered by 1 for contiguous data, and
-   by fewer copies and parts for the rest.
-3. Atomics: `ATOMIC_FETCH_ADD` and friends use a read plus a
-   compare-and-swap (2 network atomics); use one `gaspi_atomic_fetch_add`
-   where the 32-bit lane cannot carry into its neighbour.
+1. RDMA fast path (direct `gaspi_write`/`gaspi_read` for plain coarray
+   data): not possible with the accessor ABI, which never tells the
+   library the remote address. Needs a gfortran change; see the draft
+   proposal `docs/upstream-bugs/gfortran-direct-rma-proposal.md`
+   (PR 9). An 8-byte put costs 30 µs on TCP (raw write 15 µs) and
+   2.0 µs on libfabric shm (raw 0.4 µs).
+2. Large transfers: fewer copies (PR 9). 512 KB put 72 µs on shm and
+   145 µs on TCP (raw 41 and 65 µs).
+3. Atomics: one network atomic per uncontended update (PR 9).
+   Fetch-add 15 µs on TCP, 39 µs on shm (raw 13 and 34 µs).
 
+Still open:
 
 - Ideas from libcaf_shmem:
   - Local fast path: for coindexed access to the calling image, call the
@@ -123,8 +124,7 @@ Scheduled next, in this order, once PRs 4-6 are merged (measured with
   - Launcher-driven failure detection: when an image dies by a signal,
     `cafrun` signals the survivors, which mark it failed at once instead
     of after a 1–2 s ping.
-- Direct `gaspi_read`/`gaspi_write` for plain contiguous coarray data,
-  skipping the request/reply round trip; batching; more GASPI queues.
+- Batching; more GASPI queues.
 - Out of scope (single-node performance, which `libcaf_shmem` covers):
   a node-local shared-memory heap mapped by all images of a node,
   node-local locks, events and barriers on process-shared futexes, and a
