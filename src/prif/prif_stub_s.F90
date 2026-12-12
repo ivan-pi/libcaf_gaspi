@@ -1,6 +1,6 @@
-! Placeholder implementation of the prif module: every procedure stops
-! with an error.  It lets programs that use prif compile and link while
-! the real implementation over the GASPI core is written.
+! The prif procedures that are not implemented yet: each stops with an
+! error, so that programs using any part of prif compile and link.
+! Procedures move from here to their own submodules as they are written.
 !
 ! The procedures repeat their interfaces ("module subroutine") instead of
 ! using "module procedure": gfortran 16.2 rejects a procedure-pointer
@@ -9,48 +9,10 @@
 !
 ! SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
 
-submodule (prif) prif_stub_s
+submodule (prif:prif_common_s) prif_stub_s
   implicit none
 
 contains
-
-  subroutine unimplemented(name)
-    character(len=*), intent(in) :: name
-    error stop 'libcaf_gaspi: ' // name // ' is not implemented yet'
-  end subroutine unimplemented
-
-  module subroutine prif_stop(quiet, stop_code_int, stop_code_char)
-    logical(c_bool), intent(in) :: quiet
-    integer(c_int), intent(in), optional :: stop_code_int
-    character(len=*), intent(in), optional :: stop_code_char
-    call unimplemented('prif_stop')
-  end subroutine prif_stop
-
-  module subroutine prif_init(stat)
-    integer(c_int), intent(out) :: stat
-    call unimplemented('prif_init')
-  end subroutine prif_init
-
-  module subroutine prif_error_stop(quiet, stop_code_int, stop_code_char)
-    logical(c_bool), intent(in) :: quiet
-    integer(c_int), intent(in), optional :: stop_code_int
-    character(len=*), intent(in), optional :: stop_code_char
-    call unimplemented('prif_error_stop')
-  end subroutine prif_error_stop
-
-  module subroutine prif_register_stop_callback(callback)
-    procedure(prif_stop_callback_interface), pointer, intent(in) :: callback
-    call unimplemented('prif_register_stop_callback')
-  end subroutine prif_register_stop_callback
-
-  module subroutine prif_fail_image()
-    call unimplemented('prif_fail_image')
-  end subroutine prif_fail_image
-
-  module subroutine prif_num_images(num_images)
-    integer(c_int), intent(out) :: num_images
-    call unimplemented('prif_num_images')
-  end subroutine prif_num_images
 
   module subroutine prif_num_images_with_team(team, num_images)
     type(prif_team_type), intent(in) :: team
@@ -63,12 +25,6 @@ contains
     integer(c_int), intent(out) :: num_images
     call unimplemented('prif_num_images_with_team_number')
   end subroutine prif_num_images_with_team_number
-
-  module subroutine prif_this_image_no_coarray(team, this_image)
-    type(prif_team_type), intent(in), optional :: team
-    integer(c_int), intent(out) :: this_image
-    call unimplemented('prif_this_image_no_coarray')
-  end subroutine prif_this_image_no_coarray
 
   module subroutine prif_this_image_with_coarray(coarray_handle, team, &
       cosubscripts)
@@ -86,25 +42,6 @@ contains
     integer(c_int64_t), intent(out) :: cosubscript
     call unimplemented('prif_this_image_with_dim')
   end subroutine prif_this_image_with_dim
-
-  module subroutine prif_failed_images(team, failed_images)
-    type(prif_team_type), intent(in), optional :: team
-    integer(c_int), allocatable, intent(out) :: failed_images(:)
-    call unimplemented('prif_failed_images')
-  end subroutine prif_failed_images
-
-  module subroutine prif_stopped_images(team, stopped_images)
-    type(prif_team_type), intent(in), optional :: team
-    integer(c_int), allocatable, intent(out) :: stopped_images(:)
-    call unimplemented('prif_stopped_images')
-  end subroutine prif_stopped_images
-
-  module subroutine prif_image_status(image, team, image_status)
-    integer(c_int), intent(in) :: image
-    type(prif_team_type), intent(in), optional :: team
-    integer(c_int), intent(out) :: image_status
-    call unimplemented('prif_image_status')
-  end subroutine prif_image_status
 
   module subroutine prif_allocate_coarray(lcobounds, ucobounds, &
       size_in_bytes, final_proc, coarray_handle, allocated_memory, stat, &
@@ -539,20 +476,6 @@ contains
     call unimplemented('prif_put_strided_indirect_with_notify_indirect')
   end subroutine prif_put_strided_indirect_with_notify_indirect
 
-  module subroutine prif_sync_memory(stat, errmsg, errmsg_alloc)
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_sync_memory')
-  end subroutine prif_sync_memory
-
-  module subroutine prif_sync_all(stat, errmsg, errmsg_alloc)
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_sync_all')
-  end subroutine prif_sync_all
-
   module subroutine prif_sync_team(team, stat, errmsg, errmsg_alloc)
     type(prif_team_type), intent(in) :: team
     integer(c_int), intent(out), optional :: stat
@@ -560,14 +483,6 @@ contains
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     call unimplemented('prif_sync_team')
   end subroutine prif_sync_team
-
-  module subroutine prif_sync_images(image_set, stat, errmsg, errmsg_alloc)
-    integer(c_int), intent(in), optional :: image_set(:)
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_sync_images')
-  end subroutine prif_sync_images
 
   module subroutine prif_lock(image_num, coarray_handle, offset, &
       acquired_lock, stat, errmsg, errmsg_alloc)
@@ -712,74 +627,6 @@ contains
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     call unimplemented('prif_end_team')
   end subroutine prif_end_team
-
-  module subroutine prif_co_broadcast(a, source_image, stat, errmsg, &
-      errmsg_alloc)
-    type(*), intent(inout), target :: a(..)
-    integer(c_int), intent(in) :: source_image
-    integer(c_int), optional, intent(out) :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_co_broadcast')
-  end subroutine prif_co_broadcast
-
-  module subroutine prif_co_broadcast_cptr(a_ptr, size_in_bytes, &
-      source_image, stat, errmsg, errmsg_alloc)
-    type(c_ptr), intent(in) :: a_ptr
-    integer(c_size_t), intent(in) :: size_in_bytes
-    integer(c_int), intent(in) :: source_image
-    integer(c_int), optional, intent(out) :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_co_broadcast_cptr')
-  end subroutine prif_co_broadcast_cptr
-
-  module subroutine prif_co_max(a, result_image, stat, errmsg, errmsg_alloc)
-    type(*), intent(inout), target :: a(..)
-    integer(c_int), intent(in), optional :: result_image
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_co_max')
-  end subroutine prif_co_max
-
-  module subroutine prif_co_max_character(a, result_image, stat, errmsg, &
-      errmsg_alloc)
-    character(len=*, kind=c_char), intent(inout), target :: a(..)
-    integer(c_int), intent(in), optional :: result_image
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_co_max_character')
-  end subroutine prif_co_max_character
-
-  module subroutine prif_co_min(a, result_image, stat, errmsg, errmsg_alloc)
-    type(*), intent(inout), target :: a(..)
-    integer(c_int), intent(in), optional :: result_image
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_co_min')
-  end subroutine prif_co_min
-
-  module subroutine prif_co_min_character(a, result_image, stat, errmsg, &
-      errmsg_alloc)
-    character(len=*, kind=c_char), intent(inout), target :: a(..)
-    integer(c_int), intent(in), optional :: result_image
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_co_min_character')
-  end subroutine prif_co_min_character
-
-  module subroutine prif_co_sum(a, result_image, stat, errmsg, errmsg_alloc)
-    type(*), intent(inout), target :: a(..)
-    integer(c_int), intent(in), optional :: result_image
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    call unimplemented('prif_co_sum')
-  end subroutine prif_co_sum
 
   module subroutine prif_co_reduce(a, operation_wrapper, cdata, &
       result_image, stat, errmsg, errmsg_alloc)
