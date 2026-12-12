@@ -52,9 +52,12 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include "caf_gaspi.h"
 
 #include <algorithm>
+#include <array>
 #include <complex>
 #include <cstring>
 #include <functional>
+#include <limits>
+#include <span>
 #include <vector>
 
 namespace caf_gaspi
@@ -92,34 +95,49 @@ slot_ptr (std::size_t slot)
 using combiner
     = std::function<void (char *dst, const char *src, std::size_t count)>;
 
-void
-send_to (gaspi_rank_t rank, std::size_t slot, std::uint64_t status,
-         const char *data, std::size_t bytes)
+/* Post a message to RANK's SLOT: the first BYTES bytes of the staging
+   slot, or only a notification if BYTES is 0.  The notification value
+   carries the status: 1 + (0, or CAF_STAT_STOPPED_IMAGE /
+   CAF_STAT_FAILED_IMAGE if such an image was found on the way).  A
+   message with data must be completed with gaspi_wait before the
+   staging slot is changed; one without is not waited for: barriers
+   then cost one network latency per tree level.  */
+[[nodiscard]] gaspi_return_t
+post (gaspi_rank_t rank, std::size_t slot, std::uint64_t status,
+      std::size_t bytes)
 {
-  /* The notification value carries the status: 1 + (0, or
-     CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE if such an image was
-     found on the way).  A message without data is just a notification
-     and is not waited for: barriers then cost one network latency per
-     tree level.  */
   if (image_state (rank) == CAF_STAT_FAILED_IMAGE)
-    return;
+    return GASPI_SUCCESS;
   const auto id = static_cast<gaspi_notification_id_t> (slot);
   const auto value = static_cast<gaspi_notification_t> (1 + status);
-  gaspi_return_t ret = GASPI_SUCCESS;
-  if (bytes == 0)
-    ret = gaspi_notify (coll_segment, rank, id, value, main_queue, 5000);
-  else
-    {
-      std::memcpy (slot_ptr (send_slot), data, bytes);
-      ret = gaspi_write_notify (coll_segment, send_slot * slot_size, rank,
-                                coll_segment, slot * slot_size, bytes, id,
-                                value, main_queue, 5000);
-      /* The staging slot is reused by the next message.  */
-      if (ret == GASPI_SUCCESS)
-        ret = gaspi_wait (main_queue, 5000);
-    }
-  if (ret != GASPI_SUCCESS)
-    (void)check_alive (rank);
+  /* Waiting for a full queue leaves the staging slot alone.  */
+  return post_request ([&] {
+    if (bytes == 0)
+      return gaspi_notify (coll_segment, rank, id, value, main_queue, 5000);
+    return gaspi_write_notify (coll_segment, send_slot * slot_size, rank,
+                               coll_segment, slot * slot_size, bytes, id,
+                               value, main_queue, 5000);
+  });
+}
+
+/* Send the same message (see post) to each of RANKS: stage DATA once,
+   post all writes, then wait for them together.  */
+void
+send_to (std::span<const gaspi_rank_t> ranks, std::size_t slot,
+         std::uint64_t status, const char *data, std::size_t bytes)
+{
+  if (ranks.empty ())
+    return;
+  if (bytes > 0)
+    std::memcpy (slot_ptr (send_slot), data, bytes);
+  /* A failing post or wait means that a receiver is gone.  */
+  for (const gaspi_rank_t rank : ranks)
+    if (post (rank, slot, status, bytes) != GASPI_SUCCESS)
+      (void)check_alive (rank);
+  /* The staging slot is reused by the next message.  */
+  if (bytes > 0 && gaspi_wait (main_queue, 5000) != GASPI_SUCCESS)
+    for (const gaspi_rank_t rank : ranks)
+      (void)check_alive (rank);
 }
 
 /* Wait for the message from SENDER in SLOT.  Returns its data, or null
@@ -170,13 +188,17 @@ allreduce (char *data, std::size_t count, std::size_t elem,
   const auto me = static_cast<std::size_t> (t.index);
   if (n == 1)
     return 0;
+  /* A zero-size array still synchronises, as for any collective: send
+     one byte, which is not combined.  */
   static char dummy = 0;
+  static const combiner none = [] (char *, const char *, std::size_t) {};
+  const combiner *op = &combine;
   if (count == 0)
     {
-      /* Still synchronise, as for any collective.  */
       count = 1;
       elem = 1;
       data = &dummy;
+      op = &none;
     }
   if (elem > slot_size)
     fatal ("collective on elements of %zu bytes is not supported", elem);
@@ -195,8 +217,8 @@ allreduce (char *data, std::size_t count, std::size_t elem,
         {
           if ((me & mask) != 0)
             {
-              send_to (t.members[me - mask], reduce_slot (state.rank), st,
-                       chunk, bytes);
+              send_to ({ &t.members[me - mask], 1 }, reduce_slot (state.rank),
+                       st, chunk, bytes);
               break;
             }
           if (me + mask < n)
@@ -208,7 +230,7 @@ allreduce (char *data, std::size_t count, std::size_t elem,
               if (cst != 0)
                 st = std::max (st, cst);
               else if (st == 0)
-                combine (chunk, in, m);
+                (*op) (chunk, in, m);
             }
         }
       /* Broadcast back down the same tree, with the root's status.  */
@@ -222,10 +244,14 @@ allreduce (char *data, std::size_t count, std::size_t elem,
           if (st == 0)
             std::memcpy (chunk, in, bytes);
         }
+      std::array<gaspi_rank_t, std::numeric_limits<std::size_t>::digits>
+          children{};
+      std::size_t num_children = 0;
       for (mask >>= 1; mask > 0; mask >>= 1)
         if (me + mask < n && (me & mask) == 0)
-          send_to (t.members[me + mask], bcast_slot (state.rank), st, chunk,
-                   st == 0 ? bytes : 0);
+          children[num_children++] = t.members[me + mask];
+      send_to ({ children.data (), num_children }, bcast_slot (state.rank), st,
+               chunk, st == 0 ? bytes : 0);
       if (st != 0)
         return static_cast<int> (st);
     }
@@ -608,21 +634,41 @@ _gfortran_caf_co_broadcast (gfc_descriptor_t *a, int source_image, int *stat,
   {
     const bool unusable
         = size == 0 || (n > 0 && GFC_DESCRIPTOR_DATA (a) == nullptr);
-    std::vector<std::int64_t> h{ is_source ? static_cast<std::int64_t> (n) : 0,
-                                 unusable ? 1 : 0 };
-    if (const int st = team_sum_i64 (*current_team, h); st != 0)
+    /* One exchange gives everyone the size on SOURCE_IMAGE, the number
+       of images with unusable storage, and the smallest and largest
+       size: the sizes agree if both equal the source's.  */
+    struct shape_check
+    {
+      std::int64_t source_size;
+      std::int64_t unusable;
+      std::int64_t min_size;
+      std::int64_t max_size;
+    };
+    const auto my_size = static_cast<std::int64_t> (n);
+    shape_check check{ .source_size = is_source ? my_size : 0,
+                       .unusable = unusable ? 1 : 0,
+                       .min_size = my_size,
+                       .max_size = my_size };
+    const int st
+        = allreduce (reinterpret_cast<char *> (&check), 1, sizeof check,
+                     [] (char *dst, const char *src, std::size_t) {
+                       shape_check x{};
+                       shape_check y{};
+                       std::memcpy (&x, dst, sizeof x);
+                       std::memcpy (&y, src, sizeof y);
+                       x.source_size += y.source_size;
+                       x.unusable += y.unusable;
+                       x.min_size = std::min (x.min_size, y.min_size);
+                       x.max_size = std::max (x.max_size, y.max_size);
+                       std::memcpy (dst, &x, sizeof x);
+                     });
+    if (st != 0)
       {
         finish_collective (st, stat, errmsg, errmsg_len);
         return;
       }
-    const int bad = h[1] != 0 || static_cast<std::size_t> (h[0]) != n;
-    std::vector<std::int64_t> agree{ bad };
-    if (const int st = team_sum_i64 (*current_team, agree); st != 0)
-      {
-        finish_collective (st, stat, errmsg, errmsg_len);
-        return;
-      }
-    if (agree[0] != 0)
+    if (check.unusable != 0 || check.min_size != check.source_size
+        || check.max_size != check.source_size)
       {
         report_error (1,
                       "CO_BROADCAST: A is not allocated, or differs in shape "

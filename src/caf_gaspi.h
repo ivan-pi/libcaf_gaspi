@@ -33,12 +33,14 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 /* The library is built with hidden visibility; only the ABI entry
@@ -116,6 +118,9 @@ struct token_data
   gaspi_offset_t offset = 0; /* Offset in heap_segment, if in_heap.  */
   bool in_heap = false;      /* Lives in the symmetric heap.  */
   bool owning = false;       /* Memory is owned by the token.  */
+  /* Lock of a CRITICAL construct: its image index is one of the initial
+     team, whatever team is current.  */
+  bool critical = false;
   /* Token that the library hands to an accessor.  Its memory is the
      add_data of the request on the calling image; accessors use it to
      fetch values (e.g. vector subscripts) from there.  */
@@ -148,6 +153,27 @@ count_elements (const gfc_descriptor_t *d)
   return n;
 }
 
+/* Bytes between consecutive elements of D for a stride of 1.
+
+   gfortran 16 leaves the span (and the offset) of the rank-1
+   descriptor it builds for each allocatable array component in
+   CO_BROADCAST uninitialised (trans-array.cc, BCAST_ALLOC_COMP), so a
+   span is trusted only if it is consistent: at least the element size
+   and, for lower bound 1 and stride 1, with the offset -1 that every
+   such descriptor made by gfortran has.  Otherwise the elements are
+   taken to be contiguous.  */
+[[nodiscard]] inline index_type
+element_span (const gfc_descriptor_t *d)
+{
+  const auto elem = static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d));
+  if (d->span < elem)
+    return elem;
+  if (GFC_DESCRIPTOR_RANK (d) == 1 && d->dim[0].lower_bound == 1
+      && d->dim[0]._stride == 1 && d->offset != static_cast<std::size_t> (-1))
+    return elem;
+  return d->span;
+}
+
 /* Call F with the address of every element of D in array element order.
  */
 template <typename F>
@@ -161,9 +187,7 @@ for_each_element (const gfc_descriptor_t *d, F f)
       f (base);
       return;
     }
-  const index_type span
-      = d->span != 0 ? d->span
-                     : static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d));
+  const index_type span = element_span (d);
   std::array<index_type, GFC_MAX_DIMENSIONS> extent{};
   std::array<index_type, GFC_MAX_DIMENSIONS> stride{};
   const auto r = static_cast<std::size_t> (rank);
@@ -192,6 +216,25 @@ for_each_element (const gfc_descriptor_t *d, F f)
     }
 }
 
+/* True if the elements of D lie one after the other in memory, in
+   array element order.  */
+[[nodiscard]] inline bool
+is_contiguous (const gfc_descriptor_t *d)
+{
+  if (GFC_DESCRIPTOR_RANK (d) == 0)
+    return true;
+  if (element_span (d) != static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d)))
+    return false;
+  index_type expected = 1;
+  for (int i = 0; i < GFC_DESCRIPTOR_RANK (d); ++i)
+    {
+      if (d->dim[i]._stride != expected)
+        return false;
+      expected *= GFC_DESCRIPTOR_EXTENT (d, i);
+    }
+  return true;
+}
+
 /* Copy the elements of D, in array element order, to OUT, STRIDE bytes
    apart (0: one after the other).  */
 inline void
@@ -199,10 +242,23 @@ pack (const gfc_descriptor_t *d, char *out, std::size_t stride = 0)
 {
   const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
   const std::size_t step = stride != 0 ? stride : elem;
-  for_each_element (d, [&] (const char *p) {
-    std::memcpy (out, p, elem);
-    out += step;
-  });
+  const std::size_t n = count_elements (d);
+  if (n == 0 || elem == 0)
+    return;
+  if (!is_contiguous (d))
+    {
+      for_each_element (d, [&] (const char *p) {
+        std::memcpy (out, p, elem);
+        out += step;
+      });
+      return;
+    }
+  const char *in = static_cast<const char *> (d->base_addr);
+  if (step == elem)
+    std::memcpy (out, in, n * elem);
+  else
+    for (std::size_t k = 0; k < n; ++k)
+      std::memcpy (out + (k * step), in + (k * elem), elem);
 }
 
 /* The inverse of pack: copy from IN to the elements of D.  */
@@ -211,10 +267,23 @@ unpack (const gfc_descriptor_t *d, const char *in, std::size_t stride = 0)
 {
   const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
   const std::size_t step = stride != 0 ? stride : elem;
-  for_each_element (d, [&] (char *p) {
-    std::memcpy (p, in, elem);
-    in += step;
-  });
+  const std::size_t n = count_elements (d);
+  if (n == 0 || elem == 0)
+    return;
+  if (!is_contiguous (d))
+    {
+      for_each_element (d, [&] (char *p) {
+        std::memcpy (p, in, elem);
+        in += step;
+      });
+      return;
+    }
+  char *out = static_cast<char *> (d->base_addr);
+  if (step == elem)
+    std::memcpy (out, in, n * elem);
+  else
+    for (std::size_t k = 0; k < n; ++k)
+      std::memcpy (out + (k * elem), in + (k * step), elem);
 }
 
 /* Make D describe a contiguous array of ELEM-byte elements with the
@@ -254,6 +323,10 @@ struct team
   std::shared_ptr<const std::map<int, std::vector<gaspi_rank_t>>> children;
   /* Coarrays allocated while this team was current.  */
   std::vector<token_data *> allocated;
+  /* Barriers entered over these members (see team_sync), set on the
+     first barrier.  */
+  mutable std::atomic<std::uint64_t> *barriers_entered = nullptr;
+  mutable std::uint64_t members_key = 0;
 
   [[nodiscard]] int
   size () const
@@ -281,19 +354,29 @@ team_rank (const team &t, int image_index, gaspi_rank_t *rank)
 
 /* Synchronisation (sync.cc).  */
 void sync_init ();
-/* Complete the requests posted by the application thread.  */
+/* Complete the requests posted by the application thread.  Requests to
+   images that have failed may complete with an error; that is not
+   fatal.  */
 void wait_all_queues ();
+/* Post a request with POST (a GASPI call), first completing the
+   requests already in the queue if it is full.  */
+template <typename Post>
+[[nodiscard]] gaspi_return_t
+post_request (Post post)
+{
+  for (;;)
+    {
+      const gaspi_return_t ret = post ();
+      if (ret != GASPI_QUEUE_FULL)
+        return ret;
+      wait_all_queues ();
+    }
+}
 /* Barrier over all images, for start-up.  */
 void barrier_all ();
 /* Barrier over the images of T (dissemination, log2 n rounds).
    Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
 [[nodiscard]] int team_sync (const team &t);
-/* The same, for implicit synchronisation without a STAT=.  */
-inline void
-team_barrier (const team &t)
-{
-  (void)team_sync (t);
-}
 /* Synchronise with PARTNERS (SYNC IMAGES: pairwise, notification
    based).  Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
 [[nodiscard]] int pairwise_sync (const std::vector<gaspi_rank_t> &partners);
@@ -301,6 +384,14 @@ team_barrier (const team &t)
    STAT/ERRMSG.  */
 void finish_sync (int result, const char *what, int *stat, char *errmsg,
                   size_t errmsg_len);
+/* The same for an implicit synchronisation, which reports a stopped or
+   failed image only if STAT is present.  */
+inline void
+finish_sync_if_stat (int result, const char *what, int *stat, char *errmsg,
+                     size_t errmsg_len)
+{
+  finish_sync (stat != nullptr ? result : 0, what, stat, errmsg, errmsg_len);
+}
 
 /* Error handling (error.cc).  */
 [[noreturn]] void fatal (const char *fmt, ...)
@@ -341,11 +432,11 @@ heap_token (caf_token_t token, const char *what)
   return *t;
 }
 /* GASPI atomics on the 64-bit word at OFF in the heap of RANK; both
-   return the previous value.  */
-[[nodiscard]] gaspi_atomic_value_t heap_fetch_add (gaspi_offset_t off,
-                                                   gaspi_rank_t rank,
-                                                   gaspi_atomic_value_t add);
-[[nodiscard]] gaspi_atomic_value_t
+   return the previous value, or nothing if RANK has failed.  */
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
+                gaspi_atomic_value_t add);
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
                    gaspi_atomic_value_t expect, gaspi_atomic_value_t desired);
 
@@ -363,7 +454,8 @@ enum class am_kind : std::uint32_t
   get = 1,
   send = 2,
   is_present = 3,
-  shutdown = 4
+  shutdown = 4,
+  barrier_query = 5
 };
 
 using am_buffer = std::vector<char>;
@@ -381,6 +473,9 @@ void am_finalize ();
    aligned to payload_alignment.  */
 [[nodiscard]] am_buffer am_handle (am_kind kind, int caller_image,
                                    char *payload, std::size_t size);
+/* Reply to a barrier_query request (sync.cc).  */
+[[nodiscard]] am_buffer handle_barrier_query (const char *payload,
+                                              std::size_t size);
 
 /* Queue used by the application thread.  */
 constexpr gaspi_queue_id_t main_queue = 0;
@@ -428,6 +523,9 @@ void status_init ();
 [[nodiscard]] int image_state (gaspi_rank_t rank);
 /* Ping RANK; mark it failed and return false if it does not answer.  */
 [[nodiscard]] bool check_alive (gaspi_rank_t rank);
+/* After a request of ours completed with an error: true if a peer that
+   GPI-2 marks as unreachable has failed (the error is then expected).  */
+[[nodiscard]] bool unreachable_peer_failed ();
 [[nodiscard]] bool any_failed ();
 void announce_stopped ();
 void wait_all_terminated ();

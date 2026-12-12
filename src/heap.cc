@@ -25,6 +25,8 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <GASPI_Ext.h>
+
 #include <cstdint>
 #include <iterator>
 #include <map>
@@ -62,24 +64,49 @@ create_segment (gaspi_segment_id_t id, std::size_t bytes, gaspi_alloc_t policy)
   return static_cast<char *> (ptr);
 }
 
-[[nodiscard]] gaspi_atomic_value_t
+namespace
+{
+
+/* Run OP, a GASPI atomic on RANK, returning its previous value.  An
+   image that has failed is not accessed (its memory may still be
+   there, after FAIL IMAGE); one that dies meanwhile makes OP fail.  */
+template <typename Op>
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+heap_atomic (gaspi_rank_t rank, Op op)
+{
+  if (rank != state.rank && image_state (rank) == CAF_STAT_FAILED_IMAGE)
+    return std::nullopt;
+  gaspi_atomic_value_t old = 0;
+  const gaspi_return_t ret = op (&old);
+  if (ret == GASPI_SUCCESS)
+    return old;
+  if (rank != state.rank && !check_alive (rank))
+    return std::nullopt;
+  fatal ("GASPI atomic operation on image %d failed: %s (%d)",
+         static_cast<int> (rank) + 1, gaspi_error_str (ret),
+         static_cast<int> (ret));
+}
+
+} // namespace
+
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
                 gaspi_atomic_value_t add)
 {
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (gaspi_atomic_fetch_add (heap_segment, off, rank, add, &old,
-                                           GASPI_BLOCK));
-  return old;
+  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
+    return gaspi_atomic_fetch_add (heap_segment, off, rank, add, old,
+                                   GASPI_BLOCK);
+  });
 }
 
-[[nodiscard]] gaspi_atomic_value_t
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
                    gaspi_atomic_value_t expect, gaspi_atomic_value_t desired)
 {
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (gaspi_atomic_compare_swap (heap_segment, off, rank, expect,
-                                              desired, &old, GASPI_BLOCK));
-  return old;
+  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
+    return gaspi_atomic_compare_swap (heap_segment, off, rank, expect, desired,
+                                      old, GASPI_BLOCK);
+  });
 }
 
 void
