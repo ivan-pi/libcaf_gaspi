@@ -10,6 +10,8 @@ program collectives_more_types
   complex :: z
   character(len=6) :: s
   type(pt) :: p
+  character(len=80) :: names(0)
+  complex(8) :: zs(0)
   me = this_image()
   n = num_images()
 
@@ -32,5 +34,11 @@ program collectives_more_types
   p = pt(me, [real(me), -1.0])
   call co_broadcast (p, 1)
   if (p%id /= 1 .or. any(p%x /= [1.0, -1.0])) error stop 5
+
+  ! Zero-size arguments synchronise but combine nothing; elements larger
+  ! than one byte must not be combined at all.
+  call co_min (names)
+  call co_sum (zs)
+  if (size(names) /= 0 .or. size(zs) /= 0) error stop 6
 
 end program collectives_more_types

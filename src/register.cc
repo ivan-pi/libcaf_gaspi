@@ -98,6 +98,7 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
 
   const std::size_t bytes = bytes_for (size, type);
   tok->desc = GFC_DESCRIPTOR_RANK (data) > 0 ? data : nullptr;
+  tok->critical = type == CAF_REGTYPE_CRITICAL;
 
   if (is_collective (type))
     {
@@ -164,12 +165,13 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
       return;
     }
 
+  int sync_status = 0;
   if (tok->in_heap && tok->owning)
     {
       /* DEALLOCATE of a coarray implies synchronisation of all images
          before the memory goes away.  */
       if (!state.finalized)
-        team_barrier (*current_team);
+        sync_status = team_sync (*current_team);
       heap_free (tok->offset);
     }
   else if (tok->owning)
@@ -192,5 +194,5 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
       delete tok;
       *token = nullptr;
     }
-  set_success (stat, errmsg, errmsg_len);
+  finish_sync_if_stat (sync_status, "DEALLOCATE", stat, errmsg, errmsg_len);
 }

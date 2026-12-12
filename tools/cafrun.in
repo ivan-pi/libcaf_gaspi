@@ -108,6 +108,9 @@ if [ -z "${CAF_GASPI_PORT:-}" ]; then
 fi
 export GASPI_MASTER="$host" GASPI_MFILE="$mfile" GASPI_NRANKS="$nimages"
 export CAF_GASPI_LAUNCHER=cafrun
+# An image that terminates with an error (ERROR STOP, runtime error)
+# creates this file before it exits.
+export CAF_GASPI_ABORT_FILE="$tmpdir/abort"
 for ((i = 0; i < nimages; i++)); do
   if [ "$i" -eq 0 ]; then
     # Image 1 inherits stdin (bash would give background jobs /dev/null).
@@ -131,17 +134,16 @@ while [ "$remaining" -gt 0 ]; do
     [ "$pid" = "$done_pid" ] || alive+=("$pid")
   done
   pids=("${alive[@]}")
-  if [ "$rc" -ne 0 ] && [ "$status" -eq 0 ]; then
-    status=$rc
-    # An image that exited with an error code (ERROR STOP, runtime
-    # error) ends the job.  An image killed by a signal is a failed
-    # image: the others may detect and survive it (F2023 failed-image
-    # semantics), so let them run on.
-    if [ "$rc" -lt 128 ]; then
-      for pid in "${pids[@]}"; do
-        kill -TERM "$pid" 2> /dev/null
-      done
-    fi
+  [ "$rc" -ne 0 ] && [ "$status" -eq 0 ] && status=$rc
+  # An error termination (ERROR STOP with any code, a runtime error, an
+  # exit code below 128) ends the job, also after an earlier failure.
+  # An image killed by a signal is a failed image: the others may detect
+  # and survive it (F2023 failed-image semantics), so let them run on.
+  if [ -e "$CAF_GASPI_ABORT_FILE" ] \
+    || { [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ]; }; then
+    for pid in "${pids[@]}"; do
+      kill -TERM "$pid" 2> /dev/null
+    done
   fi
 done
 
