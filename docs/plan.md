@@ -39,9 +39,10 @@ Living summary of the development plan. Decisions so far:
   silently are found with `gaspi_proc_ping` while someone waits for
   them. `SYNC ALL`, `SYNC IMAGES`, `SYNC TEAM` and normal termination are
   pairwise notification protocols that stop waiting for such images
-  and report `STAT_STOPPED_IMAGE` / `STAT_FAILED_IMAGE`. Not yet
-  failure-tolerant: collectives and coindexed access to a failed
-  image.
+  and report `STAT_STOPPED_IMAGE` / `STAT_FAILED_IMAGE`. Coindexed
+  access to a stopped or failed image returns `STAT_STOPPED_IMAGE` /
+  `STAT_FAILED_IMAGE` (or terminates without `STAT=`). Not yet
+  failure-tolerant: collectives.
 
 ## Milestones
 

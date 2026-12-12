@@ -48,6 +48,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -273,9 +274,35 @@ am_finalize ()
   progress_thread = nullptr;
 }
 
-[[nodiscard]] am_buffer
-am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload)
+namespace
 {
+
+/* Thrown inside am_call when the target image stopped or failed.  */
+struct target_gone
+{
+  int status;
+};
+
+} // namespace
+
+[[nodiscard]] am_buffer
+am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload,
+         int *status)
+{
+  if (status != nullptr)
+    *status = 0;
+  /* Requests to a stopped or failed image are error conditions (STAT=
+     gets STAT_STOPPED_IMAGE or STAT_FAILED_IMAGE).  */
+  const auto gone = [&] (int st) -> am_buffer {
+    if (status == nullptr)
+      fatal ("coindexed access to a %s image",
+             st == CAF_STAT_FAILED_IMAGE ? "failed" : "stopped");
+    *status = st;
+    return {};
+  };
+  if (rank != state.rank && !on_progress_thread)
+    if (const int st = image_state (rank); st != 0)
+      return gone (st);
   if (rank == state.rank)
     {
       /* Run locally on an aligned, writable copy.  */
@@ -316,12 +343,36 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload)
     if (size > 0)
       std::memcpy (client + header_bytes, data, size);
     std::memcpy (client, &hdr, sizeof hdr);
-    CAF_GASPI_CHECK (gaspi_passive_send (am_segment, base, rank, header_bytes,
-                                         GASPI_BLOCK));
+    /* Send and wait with timeouts, so that a target that dies does not
+       block us forever.  */
+    for (;;)
+      {
+        const gaspi_return_t ret
+            = gaspi_passive_send (am_segment, base, rank, header_bytes, 1000);
+        if (ret == GASPI_SUCCESS)
+          break;
+        if (!check_alive (rank))
+          throw target_gone{ CAF_STAT_FAILED_IMAGE };
+        if (ret != GASPI_TIMEOUT)
+          check_gaspi (ret, "gaspi_passive_send");
+      }
     const auto note = static_cast<gaspi_notification_id_t> (area);
     gaspi_notification_id_t id = 0;
+    auto last_check = std::chrono::steady_clock::now ();
     CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
-      return gaspi_notify_waitsome (am_segment, note, 1, &id, t);
+      const gaspi_return_t ret
+          = gaspi_notify_waitsome (am_segment, note, 1, &id, t);
+      if (ret == GASPI_TIMEOUT)
+        {
+          const auto now = std::chrono::steady_clock::now ();
+          if (now - last_check > std::chrono::seconds (1))
+            {
+              last_check = now;
+              if (!check_alive (rank))
+                throw target_gone{ CAF_STAT_FAILED_IMAGE };
+            }
+        }
+      return ret;
     }));
     gaspi_notification_t value = 0;
     CAF_GASPI_CHECK (gaspi_notify_reset (am_segment, id, &value));
@@ -333,35 +384,44 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload)
     return client + align_up (header_bytes + size, 64) + sizeof (reply_header);
   };
 
-  /* Large payloads go ahead in parts, leaving room for a reply.  */
-  const std::size_t max_part = buffer_size - header_bytes - 4096;
-  std::uint32_t flags = 0;
-  const char *data = payload.data ();
-  std::size_t size = payload.size ();
-  if (size > max_part)
+  try
     {
-      for (std::size_t off = 0; off < size; off += max_part)
-        (void)transact (part_append, 0, data + off,
-                        std::min (max_part, size - off));
-      flags = flag_assembled;
-      data = nullptr;
-      size = 0;
-    }
+      /* Large payloads go ahead in parts, leaving room for a reply.  */
+      const std::size_t max_part = buffer_size - header_bytes - 4096;
+      std::uint32_t flags = 0;
+      const char *data = payload.data ();
+      std::size_t size = payload.size ();
+      if (size > max_part)
+        {
+          for (std::size_t off = 0; off < size; off += max_part)
+            (void)transact (part_append, 0, data + off,
+                            std::min (max_part, size - off));
+          flags = flag_assembled;
+          data = nullptr;
+          size = 0;
+        }
 
-  const reply_header first = transact (kind, flags, data, size);
-  am_buffer reply (first.total);
-  if (first.length > 0)
-    std::memcpy (reply.data (), reply_data (size), first.length);
-  /* Large replies come back in parts.  */
-  std::uint64_t got = first.length;
-  while (got < first.total)
-    {
-      const reply_header part = transact (
-          part_fetch, 0, reinterpret_cast<const char *> (&got), sizeof got);
-      std::memcpy (reply.data () + got, reply_data (sizeof got), part.length);
-      got += part.length;
+      const reply_header first = transact (kind, flags, data, size);
+      am_buffer reply (first.total);
+      if (first.length > 0)
+        std::memcpy (reply.data (), reply_data (size), first.length);
+      /* Large replies come back in parts.  */
+      std::uint64_t got = first.length;
+      while (got < first.total)
+        {
+          const reply_header part
+              = transact (part_fetch, 0, reinterpret_cast<const char *> (&got),
+                          sizeof got);
+          std::memcpy (reply.data () + got, reply_data (sizeof got),
+                       part.length);
+          got += part.length;
+        }
+      return reply;
     }
-  return reply;
+  catch (const target_gone &g)
+    {
+      return gone (g.status);
+    }
 }
 
 } // namespace caf_gaspi

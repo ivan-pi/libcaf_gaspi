@@ -270,8 +270,12 @@ void am_init ();
 void am_finalize ();
 /* Send PAYLOAD to RANK, run the handler for KIND there, return the
    reply.  */
+/* If the target image has stopped or failed: with STATUS, set it to
+   CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE and return an empty
+   reply; without, terminate with an error.  */
 [[nodiscard]] am_buffer am_call (gaspi_rank_t rank, am_kind kind,
-                                 const am_buffer &payload);
+                                 const am_buffer &payload,
+                                 int *status = nullptr);
 /* Handler for one request, defined in rma.cc.  PAYLOAD is writable and
    16-byte aligned.  */
 [[nodiscard]] am_buffer am_handle (am_kind kind, int caller_image,

@@ -14,6 +14,7 @@ two libraries differ, the test is adjusted as follows.
 | `random_init` | `RANDOM_INIT (.true., .false.)` gives the images different seeds, and repeated `RANDOM_INIT (.false., .false.)` calls give the same seed; F2023 16.9.167 cases (ii) and (iv) require the opposite. | Disabled for shmem. |
 | `teams` | A coindexed reference with `TEAM_NUMBER=` naming a sibling team stops with "requested team not found" (F2023 9.6 allows it), and a coarray allocated inside `CHANGE TEAM` is still allocated after `END TEAM` (F2023 11.1.5.2 requires its deallocation). | Disabled for shmem. |
 | `fail_image`, `stopped_image` (2 or more images) | `FAILED_IMAGES` and `STOPPED_IMAGES` return bounds 1:n, which gfortran reads as one element too many (it expects 0:n-1). | Disabled for shmem with 2 or more images. |
+| `large_transfer` | Intermittent segmentation fault (about 1 run in 3 under parallel `ctest`) with 40 MiB coindexed transfers on one image. | Disabled for shmem. |
 | `heap_exhausted` | Has no fixed-size heap; a 1 TiB `ALLOCATE` succeeds lazily. | libcaf_gaspi only. |
 
 ## gfortran 16.2 bugs found so far
