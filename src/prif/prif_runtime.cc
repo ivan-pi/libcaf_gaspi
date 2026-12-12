@@ -45,10 +45,12 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <GASPI_Ext.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace caf_gaspi
@@ -507,6 +509,7 @@ namespace
 constexpr int lock_held_by_me = 2001;
 constexpr int lock_not_locked = 2002;
 constexpr int lock_held_by_other = 2003;
+constexpr int lock_taken_over = 2004;
 
 enum atomic_op
 {
@@ -529,24 +532,20 @@ word (gaspi_rank_t rank, std::intptr_t addr, gaspi_segment_id_t *seg,
          && *off % sizeof (gaspi_atomic_value_t) == 0;
 }
 
-[[nodiscard]] gaspi_atomic_value_t
+/* GASPI atomics on (SEG, OFF) of RANK: the previous value, or nothing
+   if RANK has failed (then nothing is accessed).  */
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 fetch_add (gaspi_segment_id_t seg, gaspi_offset_t off, gaspi_rank_t rank,
            gaspi_atomic_value_t add)
 {
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (
-      gaspi_atomic_fetch_add (seg, off, rank, add, &old, GASPI_BLOCK));
-  return old;
+  return segment_fetch_add (seg, off, rank, add);
 }
 
-[[nodiscard]] gaspi_atomic_value_t
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off, gaspi_rank_t rank,
               gaspi_atomic_value_t expect, gaspi_atomic_value_t desired)
 {
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (gaspi_atomic_compare_swap (seg, off, rank, expect, desired,
-                                              &old, GASPI_BLOCK));
-  return old;
+  return segment_compare_swap (seg, off, rank, expect, desired);
 }
 
 } // namespace
@@ -570,7 +569,7 @@ prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
   const auto v = static_cast<gaspi_atomic_value_t> (value);
-  gaspi_atomic_value_t prev = 0;
+  std::optional<gaspi_atomic_value_t> prev;
   switch (op)
     {
     case op_add:
@@ -585,9 +584,11 @@ prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
       break;
     default:
       {
-        gaspi_atomic_value_t cur = fetch_add (seg, off, rank, 0);
-        for (;;)
+        /* AND, OR, XOR and DEFINE: a compare-and-swap loop.  */
+        prev = fetch_add (seg, off, rank, 0);
+        while (prev)
           {
+            const gaspi_atomic_value_t cur = *prev;
             gaspi_atomic_value_t next = v;
             if (op == op_and)
               next = cur & v;
@@ -595,17 +596,16 @@ prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
               next = cur | v;
             else if (op == op_xor)
               next = cur ^ v;
-            const gaspi_atomic_value_t got
-                = compare_swap (seg, off, rank, cur, next);
-            if (got == cur)
+            prev = compare_swap (seg, off, rank, cur, next);
+            if (prev && *prev == cur)
               break;
-            cur = got;
           }
-        prev = cur;
       }
       break;
     }
-  *old = static_cast<std::int64_t> (prev);
+  if (!prev)
+    return CAF_STAT_FAILED_IMAGE;
+  *old = static_cast<std::int64_t> (*prev);
   return 0;
 }
 
@@ -621,7 +621,8 @@ prif_gaspi_counter_wait (void *local, std::int64_t count)
   const auto need = static_cast<gaspi_atomic_value_t> (count > 0 ? count : 1);
   for (unsigned attempt = 0;; ++attempt)
     {
-      if (fetch_add (seg, off, state.rank, 0) >= need)
+      /* Atomics on this image's own memory cannot fail.  */
+      if (fetch_add (seg, off, state.rank, 0).value_or (0) >= need)
         {
           /* Only this image waits on its own counter, so it cannot drop
              below NEED meanwhile.  */
@@ -636,7 +637,9 @@ prif_gaspi_counter_wait (void *local, std::int64_t count)
 
 /* LOCK (TRY: with ACQUIRED_LOCK=) of the lock word at REMOTE on IMAGE.
    *ACQUIRED is set when TRY.  Returns 0, -1, a libcaf STAT value for a
-   stopped or failed image, or lock_held_by_me.  */
+   stopped or failed IMAGE, lock_held_by_me, or lock_taken_over when the
+   lock was held by a failed image and now belongs to this one (F2023
+   11.7.10: STAT_UNLOCKED_FAILED_IMAGE), as libcaf_gaspi's LOCK does.  */
 extern "C" int
 prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
 {
@@ -646,11 +649,19 @@ prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
   if (!word (rank, remote, &seg, &off))
     return -1;
   const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
+  /* The holder and when it was last pinged: a holder that dies without
+     unlocking must not keep the lock for ever.  */
+  gaspi_atomic_value_t holder = 0;
+  auto last_ping = std::chrono::steady_clock::now ();
+  int result = 0;
   for (unsigned attempt = 0;; ++attempt)
     {
       if (const int s = image_state (rank); s != 0)
         return s;
-      const gaspi_atomic_value_t old = compare_swap (seg, off, rank, 0, me);
+      const auto seen = compare_swap (seg, off, rank, 0, me);
+      if (!seen)
+        return CAF_STAT_FAILED_IMAGE;
+      const gaspi_atomic_value_t old = *seen;
       if (old == 0)
         {
           *acquired = 1;
@@ -658,6 +669,25 @@ prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
         }
       if (old == me)
         return lock_held_by_me;
+      const auto holder_rank = static_cast<gaspi_rank_t> (old - 1);
+      if (old != holder)
+        {
+          holder = old;
+          last_ping = std::chrono::steady_clock::now ();
+        }
+      else if (const auto now = std::chrono::steady_clock::now ();
+               now - last_ping > std::chrono::seconds (1))
+        {
+          last_ping = now;
+          (void)check_alive (holder_rank);
+        }
+      if (image_state (holder_rank) == CAF_STAT_FAILED_IMAGE
+          && compare_swap (seg, off, rank, old, me) == old)
+        {
+          *acquired = 1;
+          result = lock_taken_over;
+          break;
+        }
       if (try_only != 0)
         {
           *acquired = 0;
@@ -666,7 +696,7 @@ prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
       backoff (attempt, 16, 256);
     }
   std::atomic_thread_fence (std::memory_order_seq_cst);
-  return 0;
+  return result;
 }
 
 /* UNLOCK.  Returns 0, -1, a libcaf STAT value for a stopped or failed
@@ -684,10 +714,12 @@ prif_gaspi_unlock (int image, std::intptr_t remote)
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
   const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
-  const gaspi_atomic_value_t old = compare_swap (seg, off, rank, me, 0);
-  if (old == me)
+  const auto seen = compare_swap (seg, off, rank, me, 0);
+  if (!seen)
+    return CAF_STAT_FAILED_IMAGE;
+  if (*seen == me)
     return 0;
-  return old == 0 ? lock_not_locked : lock_held_by_other;
+  return *seen == 0 ? lock_not_locked : lock_held_by_other;
 }
 
 /* Teams.  */
