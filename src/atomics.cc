@@ -31,6 +31,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <array>
 #include <atomic>
 #include <cstring>
 
@@ -75,15 +76,6 @@ struct image_failed
 {
 };
 
-[[nodiscard]] gaspi_atomic_value_t
-read_word (const lane &l)
-{
-  const auto word = heap_fetch_add (l.word, l.rank, 0);
-  if (!word)
-    throw image_failed{};
-  return *word;
-}
-
 [[nodiscard]] std::uint32_t
 get_lane (const lane &l, gaspi_atomic_value_t word)
 {
@@ -98,12 +90,61 @@ set_lane (const lane &l, gaspi_atomic_value_t word, std::uint32_t v)
   return (word & ~mask) | (gaspi_atomic_value_t{ v } << l.shift);
 }
 
-/* Replace the lane by F(old lane) atomically; return the old lane.  */
+/* The value of each word this image last saw, to guess the expected
+   value of the first compare-and-swap: a right guess saves a network
+   atomic (a read).  Direct mapped; only the application thread uses
+   atomics.  */
+struct seen_word
+{
+  gaspi_offset_t word = 0;
+  gaspi_rank_t rank = 0;
+  bool valid = false;
+  gaspi_atomic_value_t value = 0;
+};
+std::array<seen_word, 256> seen_cache{};
+
+[[nodiscard]] seen_word &
+seen_slot (const lane &l)
+{
+  const std::size_t h = (static_cast<std::size_t> (l.word >> 3)
+                         ^ (static_cast<std::size_t> (l.rank) * 0x9e3779b9U))
+                        % seen_cache.size ();
+  return seen_cache[h];
+}
+
+[[nodiscard]] gaspi_atomic_value_t
+guess_word (const lane &l)
+{
+  const seen_word &s = seen_slot (l);
+  return s.valid && s.word == l.word && s.rank == l.rank ? s.value : 0;
+}
+
+void
+remember_word (const lane &l, gaspi_atomic_value_t value)
+{
+  seen_slot (l) = seen_word{
+    .word = l.word, .rank = l.rank, .valid = true, .value = value
+  };
+}
+
+[[nodiscard]] gaspi_atomic_value_t
+read_word (const lane &l)
+{
+  const auto word = heap_fetch_add (l.word, l.rank, 0);
+  if (!word)
+    throw image_failed{};
+  remember_word (l, *word);
+  return *word;
+}
+
+/* Replace the lane by F(old lane) atomically; return the old lane.  The
+   first compare-and-swap expects the word last seen (or 0), so an
+   uncontended update costs one network atomic.  */
 template <typename F>
 [[nodiscard]] std::uint32_t
 update (const lane &l, F f)
 {
-  gaspi_atomic_value_t word = read_word (l);
+  gaspi_atomic_value_t word = guess_word (l);
   for (;;)
     {
       const std::uint32_t old = get_lane (l, word);
@@ -112,9 +153,28 @@ update (const lane &l, F f)
       if (!seen)
         throw image_failed{};
       if (*seen == word)
-        return old;
+        {
+          remember_word (l, desired);
+          return old;
+        }
       word = *seen;
     }
+}
+
+/* Add V to the lane; return the old lane.  In the high lane a carry
+   leaves the word, so one fetch-and-add does it; in the low lane a
+   carry would reach the other lane.  */
+[[nodiscard]] std::uint32_t
+add (const lane &l, std::uint32_t v)
+{
+  if (l.shift != 32)
+    return update (l, [v] (std::uint32_t o) { return o + v; });
+  const auto prev
+      = heap_fetch_add (l.word, l.rank, gaspi_atomic_value_t{ v } << 32);
+  if (!prev)
+    throw image_failed{};
+  remember_word (l, *prev + (gaspi_atomic_value_t{ v } << 32));
+  return get_lane (l, *prev);
 }
 
 [[nodiscard]] std::uint32_t
@@ -213,7 +273,7 @@ _gfortran_caf_atomic_op (int op, caf_token_t token, size_t offset,
     switch (op)
       {
       case atomic_add:
-        prev = update (l, [v] (std::uint32_t o) { return o + v; });
+        prev = add (l, v);
         break;
       case atomic_and:
         prev = update (l, [v] (std::uint32_t o) { return o & v; });
