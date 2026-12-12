@@ -30,5 +30,15 @@ two libraries differ, the test is adjusted as follows.
 - `NUM_IMAGES (TEAM_NUMBER=n)` with the keyword is rejected at compile
   time ("Cannot find keyword named 'team_number'"); positional
   `NUM_IMAGES (n)` works.
+- `CO_BROADCAST` of a derived type with allocatable components
+  broadcasts the components one by one into each receiver's own storage
+  and never (re)allocates them, as F2023 16.9.54 requires. It only works
+  when every image already has the components allocated with the
+  source's shapes and lengths; libcaf_gaspi reports an error otherwise
+  (libcaf_shmem hangs or crashes). OpenCoarrays'
+  `co_broadcast_allocatable_components` hits this.
+- Two `CO_BROADCAST` calls on a derived type with an allocatable
+  component in one scope crash the compiler (internal compiler error in
+  `gimplify_var_or_parm_decl`).
 - `call atomic_cas (a[1], old, 100 * n, -me)`, with expressions as
   COMPARE and NEW, crashes with both libraries; with variables it works.
