@@ -60,6 +60,20 @@ Living summary of the development plan. Decisions so far:
 | M7 | Failed and stopped images | done |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | next |
 
+## Known limitations
+
+- Whole-object coindexed access to a derived type with allocatable
+  components (`t = s[2]`, `s[2] = t`) is not supported: the
+  compiler-generated accessors pass pointers into the other image's
+  memory, which only works where all images share one address space
+  (libcaf_shmem). Component-wise access (`s[2]%v(i)`, `s[2]%v(:)`) works.
+  Supporting it needs either compiler support (component-wise transfers,
+  as for `CO_BROADCAST`) or mapping other images' memory locally (e.g. on
+  one node through a shared-memory segment).
+- `CO_BROADCAST` of such types works only if all images already have the
+  components allocated with the source's shapes (gfortran 16 does not
+  reallocate them); otherwise an error is reported.
+
 ## Performance backlog (M8)
 
 - Direct `gaspi_read`/`gaspi_write` for plain contiguous coarray data,
