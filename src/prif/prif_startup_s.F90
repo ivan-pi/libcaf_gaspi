@@ -114,44 +114,40 @@ contains
   module subroutine prif_this_image_no_coarray(team, this_image)
     type(prif_team_type), intent(in), optional :: team
     integer(c_int), intent(out) :: this_image
-    if (present(team)) then
-      call unimplemented('prif_this_image_no_coarray with TEAM')
-    end if
-    this_image = caf_this_image(c_null_ptr)
+    this_image = caf_this_image(core_of(team))
   end subroutine prif_this_image_no_coarray
 
   module subroutine prif_image_status(image, team, image_status)
     integer(c_int), intent(in) :: image
     type(prif_team_type), intent(in), optional :: team
     integer(c_int), intent(out) :: image_status
-    if (present(team)) call unimplemented('prif_image_status with TEAM')
-    image_status = prif_stat(caf_image_status(image, c_null_ptr))
+    image_status = status_in(image, core_of(team))
   end subroutine prif_image_status
 
   module subroutine prif_failed_images(team, failed_images)
     type(prif_team_type), intent(in), optional :: team
     integer(c_int), allocatable, intent(out) :: failed_images(:)
-    if (present(team)) call unimplemented('prif_failed_images with TEAM')
-    failed_images = images_with(PRIF_STAT_FAILED_IMAGE)
+    failed_images = images_with(PRIF_STAT_FAILED_IMAGE, core_of(team))
   end subroutine prif_failed_images
 
   module subroutine prif_stopped_images(team, stopped_images)
     type(prif_team_type), intent(in), optional :: team
     integer(c_int), allocatable, intent(out) :: stopped_images(:)
-    if (present(team)) call unimplemented('prif_stopped_images with TEAM')
-    stopped_images = images_with(PRIF_STAT_STOPPED_IMAGE)
+    stopped_images = images_with(PRIF_STAT_STOPPED_IMAGE, core_of(team))
   end subroutine prif_stopped_images
 
-  ! The images of the current team whose status is STATUS, in order.
-  function images_with(status) result(images)
+  ! The images of team CORE (null: the current team) whose status is
+  ! STATUS, in order.
+  function images_with(status, core) result(images)
     integer(c_int), intent(in) :: status
+    type(c_ptr), intent(in) :: core
     integer(c_int), allocatable :: images(:)
     integer(c_int) :: i, n
     logical, allocatable :: mask(:)
-    n = caf_num_images(c_null_ptr, c_null_ptr)
+    n = caf_num_images(core, c_null_ptr)
     allocate (mask(n))
     do i = 1, n
-      mask(i) = prif_stat(caf_image_status(i, c_null_ptr)) == status
+      mask(i) = status_in(i, core) == status
     end do
     images = pack([(i, i = 1, n)], mask)
   end function images_with

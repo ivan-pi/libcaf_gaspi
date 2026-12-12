@@ -24,7 +24,7 @@ add_library(prif_gaspi SHARED
   prif_memory_s.F90
   prif_runtime.cc
   prif_startup_s.F90
-  prif_stub_s.F90)
+  prif_teams_s.F90)
 
 set_target_properties(prif_gaspi PROPERTIES
   OUTPUT_NAME prif_gaspi

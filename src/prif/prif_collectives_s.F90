@@ -24,6 +24,7 @@
 ! way to learn its type.  A result image of 0 means "all images".
 
 submodule (prif:prif_common_s) prif_collectives_s
+  use, intrinsic :: iso_c_binding, only: c_funloc
   implicit none
 
   integer(c_int), parameter :: op_sum = 0, op_min = 1, op_max = 2
@@ -58,6 +59,29 @@ submodule (prif:prif_common_s) prif_collectives_s
       integer(c_size_t), value :: errmsg_len
       integer(c_int) :: unsupported
     end function c_co_op
+
+    subroutine c_co_reduce(a, op, cdata, result_image, stat, errmsg, &
+        errmsg_len) bind(C, name='prif_gaspi_co_reduce')
+      import :: c_funptr, c_int, c_ptr, c_size_t
+      type(*), intent(inout) :: a(..)
+      type(c_funptr), value :: op
+      type(c_ptr), value :: cdata
+      integer(c_int), value :: result_image
+      type(c_ptr), value :: stat, errmsg
+      integer(c_size_t), value :: errmsg_len
+    end subroutine c_co_reduce
+
+    subroutine c_co_reduce_bytes(p, elem, count, op, cdata, result_image, &
+        stat, errmsg, errmsg_len) bind(C, name='prif_gaspi_co_reduce_bytes')
+      import :: c_funptr, c_int, c_ptr, c_size_t
+      type(c_ptr), value :: p
+      integer(c_size_t), value :: elem, count
+      type(c_funptr), value :: op
+      type(c_ptr), value :: cdata
+      integer(c_int), value :: result_image
+      type(c_ptr), value :: stat, errmsg
+      integer(c_size_t), value :: errmsg_len
+    end subroutine c_co_reduce_bytes
   end interface
 
 contains
@@ -181,5 +205,61 @@ contains
     call co_op(op_max, 'prif_co_max_character', a, result_image, stat, &
         errmsg, errmsg_alloc)
   end subroutine prif_co_max_character
+
+  ! CO_REDUCE: the runtime's reduction tree, calling OPERATION_WRAPPER on
+  ! one pair of elements at a time (prif_cfi.c).
+  module subroutine prif_co_reduce(a, operation_wrapper, cdata, &
+      result_image, stat, errmsg, errmsg_alloc)
+    type(*), intent(inout), target :: a(..)
+    procedure(prif_operation_wrapper_interface), pointer, intent(in) :: &
+        operation_wrapper
+    type(c_ptr), intent(in), value :: cdata
+    integer(c_int), intent(in), optional :: result_image
+    integer(c_int), intent(out), optional :: stat
+    character(len=*), intent(inout), optional :: errmsg
+    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
+    integer(c_int), target :: s
+    character(kind=c_char), target :: buf(msg_len)
+    integer(c_int) :: root
+    root = 0
+    if (present(result_image)) root = result_image
+    if (present(stat)) then
+      call c_co_reduce(a, c_funloc(operation_wrapper), cdata, root, &
+          c_loc(s), c_loc(buf), int(msg_len, c_size_t))
+      call finish(s, buf, stat, errmsg, errmsg_alloc)
+    else
+      call c_co_reduce(a, c_funloc(operation_wrapper), cdata, root, &
+          c_null_ptr, c_null_ptr, 0_c_size_t)
+    end if
+  end subroutine prif_co_reduce
+
+  module subroutine prif_co_reduce_cptr(a_ptr, element_size, element_count, &
+      operation_wrapper, cdata, result_image, stat, errmsg, errmsg_alloc)
+    type(c_ptr), intent(in) :: a_ptr
+    integer(c_size_t), intent(in) :: element_size
+    integer(c_size_t), intent(in) :: element_count
+    procedure(prif_operation_wrapper_interface), pointer, intent(in) :: &
+        operation_wrapper
+    type(c_ptr), intent(in), value :: cdata
+    integer(c_int), intent(in), optional :: result_image
+    integer(c_int), intent(out), optional :: stat
+    character(len=*), intent(inout), optional :: errmsg
+    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
+    integer(c_int), target :: s
+    character(kind=c_char), target :: buf(msg_len)
+    integer(c_int) :: root
+    root = 0
+    if (present(result_image)) root = result_image
+    if (present(stat)) then
+      call c_co_reduce_bytes(a_ptr, element_size, element_count, &
+          c_funloc(operation_wrapper), cdata, root, c_loc(s), c_loc(buf), &
+          int(msg_len, c_size_t))
+      call finish(s, buf, stat, errmsg, errmsg_alloc)
+    else
+      call c_co_reduce_bytes(a_ptr, element_size, element_count, &
+          c_funloc(operation_wrapper), cdata, root, c_null_ptr, c_null_ptr, &
+          0_c_size_t)
+    end if
+  end subroutine prif_co_reduce_cptr
 
 end submodule prif_collectives_s

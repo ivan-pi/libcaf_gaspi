@@ -28,7 +28,8 @@
 ! array descriptor here.
 
 submodule (prif) prif_common_s
-  use, intrinsic :: iso_c_binding, only: c_f_pointer, c_loc, c_null_char
+  use, intrinsic :: iso_c_binding, only: c_associated, c_f_pointer, &
+      c_int32_t, c_loc, c_null_char
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
   implicit none
 
@@ -56,14 +57,26 @@ submodule (prif) prif_common_s
     type(c_ptr) :: local = c_null_ptr
     integer(c_intptr_t) :: final_proc = 0
     type(c_ptr) :: context = c_null_ptr
+    ! The team current at allocation (a caf_team_t), and the descriptor
+    ! made by prif_allocate_coarray: END TEAM frees what its team
+    ! allocated.  All live allocations form a list.
+    type(c_ptr) :: team = c_null_ptr
+    type(descriptor), pointer :: owner => null()
+    type(allocation), pointer :: prev => null(), next => null()
   end type allocation
 
   type :: descriptor
     type(allocation), pointer :: alloc => null()
     integer(c_size_t) :: data_offset = 0
+    ! UCO(corank) follows the size of the current team when the last
+    ! upper cobound was given as '*' (STAR).
     integer(c_int64_t), allocatable :: lco(:), uco(:)
+    logical :: star = .false.
     logical :: alias = .false.
   end type descriptor
+
+  ! Live coarray allocations, newest first.
+  type(allocation), pointer :: live => null()
 
   ! Stop callbacks, newest first (prif_register_stop_callback).
   type :: callback_entry
@@ -103,6 +116,13 @@ submodule (prif) prif_common_s
       type(c_ptr), value :: team
       integer(c_int) :: status
     end function caf_image_status
+
+    function caf_get_team(level) result(team) &
+        bind(C, name='_gfortran_caf_get_team')
+      import :: c_ptr
+      type(c_ptr), value :: level
+      type(c_ptr) :: team
+    end function caf_get_team
 
     subroutine caf_sync_all(stat, errmsg, errmsg_len) &
         bind(C, name='_gfortran_caf_sync_all')
@@ -259,6 +279,56 @@ contains
     if (present(errmsg)) errmsg = msg
     if (present(errmsg_alloc)) errmsg_alloc = msg
   end subroutine transferred
+
+  ! The caf_team_t of TEAM, or null (the current team) if absent.
+  function core_of(team) result(core)
+    type(prif_team_type), intent(in), optional :: team
+    type(c_ptr) :: core
+    core = c_null_ptr
+    if (present(team)) then
+      if (.not. associated(team%info)) error stop 'prif: undefined team'
+      core = team%info%core
+    end if
+  end function core_of
+
+  ! The caf_team_t of the initial team.
+  function initial_core() result(core)
+    type(c_ptr) :: core
+    integer(c_int32_t), target :: level
+    level = 0 ! CAF_INITIAL_TEAM
+    core = caf_get_team(c_loc(level))
+  end function initial_core
+
+  ! IMAGE_STATUS (as a PRIF STAT value) of IMAGE of the team CORE.
+  function status_in(image, core) result(status)
+    integer(c_int), intent(in) :: image
+    type(c_ptr), intent(in) :: core
+    integer(c_int) :: status
+    type(c_ptr), target :: t
+    t = core
+    if (c_associated(core)) then
+      status = prif_stat(caf_image_status(image, c_loc(t)))
+    else
+      status = prif_stat(caf_image_status(image, c_null_ptr))
+    end if
+  end function status_in
+
+  subroutine link_allocation(a)
+    type(allocation), pointer, intent(in) :: a
+    a%next => live
+    if (associated(live)) live%prev => a
+    live => a
+  end subroutine link_allocation
+
+  subroutine unlink_allocation(a)
+    type(allocation), pointer, intent(in) :: a
+    if (associated(a%prev)) then
+      a%prev%next => a%next
+    else
+      live => a%next
+    end if
+    if (associated(a%next)) a%next%prev => a%prev
+  end subroutine unlink_allocation
 
   ! Flush the units that stop codes and program output go to.
   subroutine flush_units()
