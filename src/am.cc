@@ -47,9 +47,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include "caf_gaspi.h"
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -60,7 +57,6 @@ namespace caf_gaspi
 namespace
 {
 
-constexpr gaspi_segment_id_t am_segment = 1;
 constexpr std::size_t server_area = 2;
 constexpr std::size_t header_bytes = 256;
 constexpr std::size_t default_buffer_size = std::size_t{ 16 } << 20;
@@ -85,11 +81,10 @@ constexpr std::uint32_t flag_assembled = 1;
 constexpr auto part_append = static_cast<am_kind> (100);
 constexpr auto part_fetch = static_cast<am_kind> (101);
 
-/* Reply layout: total length, offset of this part, its length, bytes.  */
+/* Reply layout: total length, length of this part, its bytes.  */
 struct reply_header
 {
   std::uint64_t total;
-  std::uint64_t offset;
   std::uint64_t length;
 };
 
@@ -114,12 +109,6 @@ area_offset (std::size_t area)
   return area * buffer_size;
 }
 
-[[nodiscard]] std::size_t
-align_up (std::size_t n, std::size_t a)
-{
-  return (n + a - 1) / a * a;
-}
-
 /* CAF_GASPI_BUFFER_SIZE is an internal knob for testing the splitting
    of large transfers, not a documented option.  */
 [[nodiscard]] std::size_t
@@ -132,14 +121,14 @@ buffer_size_from_env ()
   return align_up (n, 64);
 }
 
-/* Send PART of a reply (from OFFSET, of a reply of TOTAL bytes).  */
+/* Send a part (LENGTH bytes at DATA) of a reply of TOTAL bytes.  */
 void
-send_reply_part (const am_header &hdr, std::uint64_t total,
-                 std::uint64_t offset, const char *data, std::uint64_t length)
+send_reply_part (const am_header &hdr, std::uint64_t total, const char *data,
+                 std::uint64_t length)
 {
   const std::size_t server_offset = area_offset (server_area);
   char *server = segment_base + server_offset;
-  const reply_header rh{ .total = total, .offset = offset, .length = length };
+  const reply_header rh{ .total = total, .length = length };
   std::memcpy (server, &rh, sizeof rh);
   if (length > 0)
     std::memcpy (server + sizeof rh, data, length);
@@ -166,7 +155,7 @@ send_reply (const am_header &hdr, am_buffer reply)
 {
   const std::size_t room = reply_room (hdr);
   const std::size_t first = std::min (room, reply.size ());
-  send_reply_part (hdr, reply.size (), 0, reply.data (), first);
+  send_reply_part (hdr, reply.size (), reply.data (), first);
   if (first < reply.size ())
     pending_reply[static_cast<std::size_t> (hdr.caller_image - 1)]
         = std::move (reply);
@@ -209,7 +198,7 @@ serve ()
         {
           assembling[caller].insert (assembling[caller].end (), payload,
                                      payload + hdr.payload_size);
-          send_reply_part (hdr, 0, 0, nullptr, 0);
+          send_reply_part (hdr, 0, nullptr, 0);
           continue;
         }
       if (kind == part_fetch)
@@ -219,7 +208,7 @@ serve ()
           const am_buffer &r = pending_reply[caller];
           const std::size_t n
               = std::min (reply_room (hdr), r.size () - offset);
-          send_reply_part (hdr, r.size (), offset, r.data () + offset, n);
+          send_reply_part (hdr, r.size (), r.data () + offset, n);
           if (offset + n == r.size ())
             pending_reply[caller] = am_buffer ();
           continue;
@@ -244,12 +233,8 @@ void
 am_init ()
 {
   buffer_size = buffer_size_from_env ();
-  CAF_GASPI_CHECK (gaspi_segment_create (am_segment, 3 * buffer_size,
-                                         GASPI_GROUP_ALL, GASPI_BLOCK,
-                                         GASPI_MEM_UNINITIALIZED));
-  gaspi_pointer_t ptr = nullptr;
-  CAF_GASPI_CHECK (gaspi_segment_ptr (am_segment, &ptr));
-  segment_base = static_cast<char *> (ptr);
+  segment_base
+      = create_segment (am_segment, 3 * buffer_size, GASPI_MEM_UNINITIALIZED);
   assembling.resize (state.nranks);
   pending_reply.resize (state.nranks);
   progress_thread = new std::thread (serve);
@@ -265,7 +250,7 @@ am_finalize ()
   const std::lock_guard<std::mutex> lock (client_mutex);
   am_header hdr{};
   hdr.kind = static_cast<std::uint32_t> (am_kind::shutdown);
-  hdr.caller_image = static_cast<int> (state.rank) + 1;
+  hdr.caller_image = initial_image_index ();
   std::memcpy (segment_base, &hdr, sizeof hdr);
   CAF_GASPI_CHECK (gaspi_passive_send (am_segment, 0, state.rank, header_bytes,
                                        GASPI_BLOCK));
@@ -277,17 +262,16 @@ am_finalize ()
 namespace
 {
 
-/* Thrown inside am_call when the target image stopped or failed.  */
-struct target_gone
+/* Thrown inside am_call when the target image is found to have
+   failed.  */
+struct target_failed
 {
-  int status;
 };
 
 } // namespace
 
 [[nodiscard]] am_buffer
-am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload,
-         int *status)
+am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
 {
   if (status != nullptr)
     *status = 0;
@@ -304,16 +288,10 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload,
     if (const int st = image_state (rank); st != 0)
       return gone (st);
   if (rank == state.rank)
-    {
-      /* Run locally on an aligned, writable copy.  */
-      am_buffer copy (payload.size () + 16);
-      char *aligned = copy.data ();
-      aligned += (16 - reinterpret_cast<std::uintptr_t> (aligned) % 16) % 16;
-      if (!payload.empty ())
-        std::memcpy (aligned, payload.data (), payload.size ());
-      return am_handle (kind, static_cast<int> (state.rank) + 1, aligned,
-                        payload.size ());
-    }
+    /* Run locally; vector storage is suitably aligned for the
+       handler.  */
+    return am_handle (kind, initial_image_index (), payload.data (),
+                      payload.size ());
 
   /* The progress thread has its own area; application threads share
      area 0.  */
@@ -328,12 +306,17 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload,
   char *client = segment_base + base;
 
   /* One message: header + payload, wait for the reply part.  */
+  struct reply_part
+  {
+    const char *data;
+    reply_header header;
+  };
   const auto transact = [&] (am_kind k, std::uint32_t flags, const char *data,
-                             std::size_t size) -> reply_header {
+                             std::size_t size) -> reply_part {
     const std::size_t reply_rel = align_up (header_bytes + size, 64);
     am_header hdr{};
     hdr.kind = static_cast<std::uint32_t> (k);
-    hdr.caller_image = static_cast<int> (state.rank) + 1;
+    hdr.caller_image = initial_image_index ();
     hdr.reply_notification = static_cast<std::uint32_t> (area);
     hdr.flags = flags;
     hdr.payload_offset = base + header_bytes;
@@ -352,36 +335,26 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload,
         if (ret == GASPI_SUCCESS)
           break;
         if (!check_alive (rank))
-          throw target_gone{ CAF_STAT_FAILED_IMAGE };
+          throw target_failed{};
         if (ret != GASPI_TIMEOUT)
           check_gaspi (ret, "gaspi_passive_send");
       }
     const auto note = static_cast<gaspi_notification_id_t> (area);
     gaspi_notification_id_t id = 0;
-    auto last_check = std::chrono::steady_clock::now ();
+    liveness_probe probe (rank);
     CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
       const gaspi_return_t ret
           = gaspi_notify_waitsome (am_segment, note, 1, &id, t);
-      if (ret == GASPI_TIMEOUT)
-        {
-          const auto now = std::chrono::steady_clock::now ();
-          if (now - last_check > std::chrono::seconds (1))
-            {
-              last_check = now;
-              if (!check_alive (rank))
-                throw target_gone{ CAF_STAT_FAILED_IMAGE };
-            }
-        }
+      if (ret == GASPI_TIMEOUT && !probe.alive ())
+        throw target_failed{};
       return ret;
     }));
     gaspi_notification_t value = 0;
     CAF_GASPI_CHECK (gaspi_notify_reset (am_segment, id, &value));
-    reply_header rh{};
-    std::memcpy (&rh, client + reply_rel, sizeof rh);
-    return rh;
-  };
-  const auto reply_data = [&] (std::size_t size) {
-    return client + align_up (header_bytes + size, 64) + sizeof (reply_header);
+    reply_part part{ .data = client + reply_rel + sizeof (reply_header),
+                     .header = {} };
+    std::memcpy (&part.header, client + reply_rel, sizeof part.header);
+    return part;
   };
 
   try
@@ -401,26 +374,25 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload,
           size = 0;
         }
 
-      const reply_header first = transact (kind, flags, data, size);
-      am_buffer reply (first.total);
-      if (first.length > 0)
-        std::memcpy (reply.data (), reply_data (size), first.length);
+      const reply_part first = transact (kind, flags, data, size);
+      am_buffer reply (first.header.total);
+      if (first.header.length > 0)
+        std::memcpy (reply.data (), first.data, first.header.length);
       /* Large replies come back in parts.  */
-      std::uint64_t got = first.length;
-      while (got < first.total)
+      std::uint64_t got = first.header.length;
+      while (got < first.header.total)
         {
-          const reply_header part
+          const reply_part part
               = transact (part_fetch, 0, reinterpret_cast<const char *> (&got),
                           sizeof got);
-          std::memcpy (reply.data () + got, reply_data (sizeof got),
-                       part.length);
-          got += part.length;
+          std::memcpy (reply.data () + got, part.data, part.header.length);
+          got += part.header.length;
         }
       return reply;
     }
-  catch (const target_gone &g)
+  catch (const target_failed &)
     {
-      return gone (g.status);
+      return gone (CAF_STAT_FAILED_IMAGE);
     }
 }
 

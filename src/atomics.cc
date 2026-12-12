@@ -33,7 +33,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <atomic>
 #include <cstring>
-#include <utility>
 
 namespace caf_gaspi
 {
@@ -53,16 +52,14 @@ locate (caf_token_t token, size_t offset, int image_index, int kind)
 {
   if (kind != 4)
     fatal ("atomic operation on kind %d is not supported", kind);
-  const token_data *t = to_token (token);
-  if (t == nullptr || !t->in_heap)
-    fatal ("atomic variable outside the symmetric heap");
+  const token_data &t = heap_token (token, "atomic variable");
   const gaspi_rank_t rank = [&] {
     gaspi_rank_t r = state.rank;
     if (image_index != 0 && !team_rank (*current_team, image_index, &r))
       fatal ("atomic operation: invalid image index %d", image_index);
     return r;
   }();
-  const gaspi_offset_t byte = t->offset + offset;
+  const gaspi_offset_t byte = t.offset + offset;
   if (byte % 4 != 0)
     fatal ("misaligned atomic variable");
   const gaspi_offset_t word = byte & ~gaspi_offset_t{ 7 };
@@ -76,10 +73,7 @@ locate (caf_token_t token, size_t offset, int image_index, int kind)
 [[nodiscard]] gaspi_atomic_value_t
 read_word (const lane &l)
 {
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (gaspi_atomic_fetch_add (heap_segment, l.word, l.rank, 0,
-                                           &old, GASPI_BLOCK));
-  return old;
+  return heap_fetch_add (l.word, l.rank, 0);
 }
 
 [[nodiscard]] std::uint32_t
@@ -106,9 +100,8 @@ update (const lane &l, F f)
     {
       const std::uint32_t old = get_lane (l, word);
       const gaspi_atomic_value_t desired = set_lane (l, word, f (old));
-      gaspi_atomic_value_t seen = 0;
-      CAF_GASPI_CHECK (gaspi_atomic_compare_swap (
-          heap_segment, l.word, l.rank, word, desired, &seen, GASPI_BLOCK));
+      const gaspi_atomic_value_t seen
+          = heap_compare_swap (l.word, l.rank, word, desired);
       if (seen == word)
         return old;
       word = seen;
