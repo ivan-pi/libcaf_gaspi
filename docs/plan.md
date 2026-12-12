@@ -64,6 +64,24 @@ Living summary of the development plan. Decisions so far:
 | M7 | Failed and stopped images | done |
 | M8 | Performance: libfabric shm, RDMA fast path, benchmarks | next |
 
+## M9 (optional): introspection module
+
+A small, non-portable Fortran module (`caf_gaspi_info`), built as a
+separate library on top of libcaf_gaspi, with coarray-aware wrappers for
+what GASPI/GPI-2 exposes. Not part of the coarray ABI. To come after M8.
+
+- Topology: host name of an image, images sharing this image's node and
+  this image's index among them (`gaspi_proc_local_rank`,
+  `gaspi_proc_local_num`, the machine file), NUMA socket
+  (`gaspi_numa_socket`); all in image indices of the current team.
+- Substrate: libcaf_gaspi and GPI-2 versions (`gaspi_version`), network
+  device (`gaspi_network_type`: TCP, InfiniBand, libfabric), limits
+  (segments, queues, notifications).
+- Memory: symmetric heap size, bytes in use and high-water mark.
+
+Not included: benchmarks (a separate driver program) and statistics
+(possibly later, as an OMPT/MPI_T-style tools interface).
+
 ## Known limitations
 
 - Whole-object coindexed access to a derived type with allocatable
