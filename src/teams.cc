@@ -285,12 +285,9 @@ _gfortran_caf_sync_team (caf_team_t team, int *stat, char *errmsg,
                     stat, errmsg, errmsg_len);
       return;
     }
-  std::vector<gaspi_rank_t> partners;
-  for (const gaspi_rank_t r : t->members)
-    if (r != state.rank)
-      partners.push_back (r);
-  finish_sync (pairwise_sync (partners, 1), "SYNC TEAM", stat, errmsg,
-               errmsg_len);
+  wait_all_queues ();
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  finish_sync (team_sync (*t), "SYNC TEAM", stat, errmsg, errmsg_len);
 }
 
 extern "C" int

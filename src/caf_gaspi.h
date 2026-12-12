@@ -212,6 +212,9 @@ team_rank (const team &t, int image_index, gaspi_rank_t *rank)
                                        const int *team_number);
 /* Synchronise the images of T.  */
 void team_barrier (const team &t);
+/* Barrier over the images of T (dissemination, log2 n rounds).
+   Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
+[[nodiscard]] int team_sync (const team &t);
 /* Report the result of pairwise_sync through STAT/ERRMSG.  */
 void finish_sync (int result, const char *what, int *stat, char *errmsg,
                   size_t errmsg_len);
@@ -330,7 +333,8 @@ void collectives_init ();
 /* Sum of VALUE over all images; every image must call it.  */
 [[nodiscard]] std::uint64_t sum_u64 (std::uint64_t value);
 /* Barrier and element-wise sum over the images of team T.  */
-void team_allreduce_barrier (const team &t);
+/* Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
+[[nodiscard]] int team_allreduce_barrier (const team &t);
 /* Element-wise sum of VALUES over T, in place.  Returns 0 or
    CAF_STAT_FAILED_IMAGE.  */
 [[nodiscard]] int team_sum_i64 (const team &t,

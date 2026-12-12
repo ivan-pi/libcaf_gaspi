@@ -102,19 +102,29 @@ void
 send_to (gaspi_rank_t rank, std::size_t slot, std::uint64_t status,
          const char *data, std::size_t bytes)
 {
-  /* Messages start with a status word: 0, or CAF_STAT_FAILED_IMAGE if a
-     failed image was found on the way.  */
+  /* The notification value carries the status: 1 + (0, or
+     CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE if such an image was
+     found on the way).  A message without data is just a notification
+     and is not waited for: barriers then cost one network latency per
+     tree level.  */
   if (image_state (rank) == CAF_STAT_FAILED_IMAGE)
     return;
-  char *out = slot_ptr (send_slot);
-  std::memcpy (out, &status, sizeof status);
-  if (bytes > 0)
-    std::memcpy (out + sizeof status, data, bytes);
-  const gaspi_return_t ret = gaspi_write_notify (
-      coll_segment, send_slot * slot_size, rank, coll_segment,
-      slot * slot_size, sizeof status + bytes,
-      static_cast<gaspi_notification_id_t> (slot), 1, main_queue, 5000);
-  if (ret != GASPI_SUCCESS || gaspi_wait (main_queue, 5000) != GASPI_SUCCESS)
+  const auto id = static_cast<gaspi_notification_id_t> (slot);
+  const auto value = static_cast<gaspi_notification_t> (1 + status);
+  gaspi_return_t ret = GASPI_SUCCESS;
+  if (bytes == 0)
+    ret = gaspi_notify (coll_segment, rank, id, value, main_queue, 5000);
+  else
+    {
+      std::memcpy (slot_ptr (send_slot), data, bytes);
+      ret = gaspi_write_notify (coll_segment, send_slot * slot_size, rank,
+                                coll_segment, slot * slot_size, bytes, id,
+                                value, main_queue, 5000);
+      /* The staging slot is reused by the next message.  */
+      if (ret == GASPI_SUCCESS)
+        ret = gaspi_wait (main_queue, 5000);
+    }
+  if (ret != GASPI_SUCCESS)
     (void)check_alive (rank);
 }
 
@@ -133,13 +143,13 @@ receive (std::size_t slot, gaspi_rank_t sender, std::uint64_t *status)
         {
           gaspi_notification_t value = 0;
           CAF_GASPI_CHECK (gaspi_notify_reset (coll_segment, got, &value));
-          const char *msg = slot_ptr (slot);
-          std::memcpy (status, msg, sizeof *status);
-          return msg + sizeof *status;
+          *status = value - 1;
+          return slot_ptr (slot);
         }
-      if (image_state (sender) == CAF_STAT_FAILED_IMAGE)
+      /* A stopped or failed sender will not send.  */
+      if (const int st = image_state (sender); st != 0)
         {
-          *status = CAF_STAT_FAILED_IMAGE;
+          *status = static_cast<std::uint64_t> (st);
           return nullptr;
         }
       const auto now = std::chrono::steady_clock::now ();
@@ -152,11 +162,13 @@ receive (std::size_t slot, gaspi_rank_t sender, std::uint64_t *status)
               return nullptr;
             }
         }
-      if (attempt > 64)
+      if (attempt > 2048)
         {
           const timespec t{ .tv_sec = 0, .tv_nsec = 20000 };
           nanosleep (&t, nullptr);
         }
+      else if (attempt > 64)
+        sched_yield ();
     }
 }
 
@@ -182,7 +194,7 @@ allreduce (char *data, std::size_t count, std::size_t elem,
       elem = 1;
       data = &dummy;
     }
-  const std::size_t room = slot_size - sizeof (std::uint64_t);
+  const std::size_t room = slot_size;
   if (elem > room)
     fatal ("collective on elements of %zu bytes is not supported", elem);
   const std::size_t per_chunk = room / elem;
@@ -209,8 +221,9 @@ allreduce (char *data, std::size_t count, std::size_t elem,
               const gaspi_rank_t child = t.members[me + mask];
               std::uint64_t cst = 0;
               const char *in = receive (reduce_slot (child), child, &cst);
+              /* Failed (6001) outranks stopped (6000).  */
               if (cst != 0)
-                st = cst;
+                st = std::max (st, cst);
               else if (st == 0)
                 combine (chunk, in, m);
             }
@@ -565,10 +578,10 @@ sum_u64 (std::uint64_t value)
   return value;
 }
 
-void
+int
 team_allreduce_barrier (const team &t)
 {
-  (void)allreduce (
+  return allreduce (
       nullptr, 0, 1, [] (char *, const char *, std::size_t) {}, t);
 }
 
