@@ -19,4 +19,6 @@ program move_alloc_coarray
   if (size(a) /= 20) error stop 3
   sync all
   if (a(20)[n] /= 2 * n) error stop 4
+  ! Image N must not stop while the others still read from it.
+  sync all
 end program move_alloc_coarray
