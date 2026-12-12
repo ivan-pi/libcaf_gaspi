@@ -1,0 +1,18 @@
+# ThreadSanitizer suppressions for libcaf_gaspi.
+#
+# GPI-2 is not instrumented.
+called_from_lib:libGPI2.so.0
+race:libGPI2.so.0
+thread:libGPI2.so.0
+thread:pgaspi_proc_init
+# The progress thread reads and writes coarray memory on behalf of other
+# images (handle_get, handle_send, accessors).  Those accesses are
+# ordered against the application thread by image control statements,
+# i.e. by GASPI barriers and notifications that travel through other
+# processes, which ThreadSanitizer cannot see.  Every report seen so far
+# is of this kind; none involves the library's own shared state.
+race:caf_gaspi::handle_get
+race:caf_gaspi::handle_send
+race:handle_get
+race:handle_send
+race:_caf_accessor_

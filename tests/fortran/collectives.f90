@@ -1,6 +1,25 @@
 ! CO_SUM, CO_MIN, CO_MAX, CO_BROADCAST and CO_REDUCE on integer and
 ! real scalars and arrays, strided sections, RESULT_IMAGE= and STAT=.
+! The reduction operations live in a module: internal procedures passed
+! as arguments need trampolines on an executable stack, which sanitizer
+! builds do not provide.
+module collectives_ops
+  implicit none
+contains
+  pure function mult (a, b)
+    integer, intent(in) :: a, b
+    integer :: mult
+    mult = a * b
+  end function mult
+  pure function maxd (a, b)
+    real(8), intent(in) :: a, b
+    real(8) :: maxd
+    maxd = max(a, b)
+  end function maxd
+end module collectives_ops
+
 program collectives
+  use collectives_ops
   implicit none
   integer :: me, n, i, k, st, ia(5), ib(7), mref(4, 3)
   integer(8) :: i8
@@ -56,15 +75,4 @@ program collectives
   d = real(me, 8)
   call co_reduce (d, maxd, result_image=n)
   if (me == n .and. d /= real(n, 8)) error stop 14
-contains
-  pure function mult (a, b)
-    integer, intent(in) :: a, b
-    integer :: mult
-    mult = a * b
-  end function mult
-  pure function maxd (a, b)
-    real(8), intent(in) :: a, b
-    real(8) :: maxd
-    maxd = max(a, b)
-  end function maxd
 end program collectives
