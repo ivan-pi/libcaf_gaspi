@@ -6,6 +6,9 @@
 #              JOBS (default 8).
 set -euo pipefail
 
+# Resolve before changing directory.
+patch_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../patches" && pwd)"
+
 version="${1:-v1.8.0}"
 src_dir="${SRC_DIR:-$HOME/src}"
 prefix="${PREFIX:-$HOME/opt/gpi2-${version#v}-tcp}"
@@ -19,7 +22,6 @@ if [ ! -d "$tree" ]; then
 fi
 cd "$tree"
 # Local fixes, see patches/README.md.
-patch_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../patches" && pwd)"
 for p in "$patch_dir"/gpi2-"${version#v}"-*.patch; do
   [ -e "$p" ] || continue
   if git apply --check "$p" 2> /dev/null; then
