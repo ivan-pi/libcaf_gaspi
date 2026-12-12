@@ -16,6 +16,7 @@ list(TRANSFORM prif_runtime_sources APPEND .cc)
 add_library(prif_gaspi SHARED
   ${prif_runtime_sources}
   libcaf_compat.cc
+  prif_access_s.F90
   prif_cfi.c
   prif.F90
   prif_common_s.F90
