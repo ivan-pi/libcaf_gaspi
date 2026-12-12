@@ -34,26 +34,7 @@ target_include_directories(caf_gaspi SYSTEM
   PRIVATE ${GPI2_INCLUDE_DIRS})
 target_link_libraries(caf_gaspi PRIVATE ${GPI2_LIBRARY_SELECTED}
   Threads::Threads rt)
-# Strict warnings; CAF_GASPI_WERROR turns them into errors.
-set(caf_gaspi_warnings -Wall -Wextra -Wpedantic -Wshadow -Wconversion
-  -Wsign-conversion -Wold-style-cast -Wcast-align -Wnull-dereference
-  -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough -Wnon-virtual-dtor
-  -Woverloaded-virtual)
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  # Not -Wuseless-cast: size_t <-> uint64_t casts are needed on other
-  # targets even where the types coincide.
-  list(APPEND caf_gaspi_warnings -Wduplicated-cond -Wduplicated-branches
-    -Wlogical-op)
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  list(APPEND caf_gaspi_warnings -Wno-gnu-anonymous-struct
-    -Wno-nested-anon-types)
-endif()
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(caf_gaspi PRIVATE ${caf_gaspi_warnings})
-  if(CAF_GASPI_WERROR)
-    target_compile_options(caf_gaspi PRIVATE -Werror)
-  endif()
-endif()
+caf_gaspi_warnings(caf_gaspi)
 
 if(CAF_GASPI_ENABLE_ASAN)
   target_compile_options(caf_gaspi PUBLIC -fsanitize=address

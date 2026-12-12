@@ -55,9 +55,8 @@ static int
 gfc_type (CFI_type_t t)
 {
   if (t == CFI_type_signed_char || t == CFI_type_short || t == CFI_type_int
-      || t == CFI_type_long || t == CFI_type_long_long
-      || t == CFI_type_size_t || t == CFI_type_int8_t
-      || t == CFI_type_int16_t || t == CFI_type_int32_t
+      || t == CFI_type_long || t == CFI_type_long_long || t == CFI_type_size_t
+      || t == CFI_type_int8_t || t == CFI_type_int16_t || t == CFI_type_int32_t
       || t == CFI_type_int64_t || t == CFI_type_int_least8_t
       || t == CFI_type_int_least16_t || t == CFI_type_int_least32_t
       || t == CFI_type_int_least64_t || t == CFI_type_int_fast8_t
@@ -65,8 +64,7 @@ gfc_type (CFI_type_t t)
       || t == CFI_type_int_fast64_t || t == CFI_type_intmax_t
       || t == CFI_type_intptr_t || t == CFI_type_ptrdiff_t)
     return BT_INTEGER;
-  if (t == CFI_type_float || t == CFI_type_double
-      || t == CFI_type_long_double)
+  if (t == CFI_type_float || t == CFI_type_double || t == CFI_type_long_double)
     return BT_REAL;
   if (t == CFI_type_float_Complex || t == CFI_type_double_Complex
       || t == CFI_type_long_double_Complex)
@@ -120,8 +118,8 @@ prif_gaspi_co_broadcast (CFI_cdesc_t *a, int source_image, int *stat,
 }
 
 void
-prif_gaspi_co_broadcast_bytes (void *p, size_t n, int source_image,
-                               int *stat, char *errmsg, size_t errmsg_len)
+prif_gaspi_co_broadcast_bytes (void *p, size_t n, int source_image, int *stat,
+                               char *errmsg, size_t errmsg_len)
 {
   gfc_full_t d;
   memset (&d, 0, sizeof d);
@@ -144,8 +142,8 @@ prif_gaspi_co_op (int op, CFI_cdesc_t *a, int result_image, int *stat,
                   char *errmsg, size_t errmsg_len)
 {
   const int bt = gfc_type (a->type);
-  if (bt != BT_INTEGER && bt != BT_REAL
-      && !(bt == BT_COMPLEX && op == 0) && !(bt == BT_CHARACTER && op != 0))
+  if (bt != BT_INTEGER && bt != BT_REAL && !(bt == BT_COMPLEX && op == 0)
+      && !(bt == BT_CHARACTER && op != 0))
     return 1;
   gfc_full_t d;
   to_gfc (a, bt, &d);
@@ -156,12 +154,10 @@ prif_gaspi_co_op (int op, CFI_cdesc_t *a, int result_image, int *stat,
       _gfortran_caf_co_sum (&d, result_image, stat, errmsg, errmsg_len);
       break;
     case 1:
-      _gfortran_caf_co_min (&d, result_image, stat, errmsg, a_len,
-                            errmsg_len);
+      _gfortran_caf_co_min (&d, result_image, stat, errmsg, a_len, errmsg_len);
       break;
     default:
-      _gfortran_caf_co_max (&d, result_image, stat, errmsg, a_len,
-                            errmsg_len);
+      _gfortran_caf_co_max (&d, result_image, stat, errmsg, a_len, errmsg_len);
       break;
     }
   return 0;
@@ -174,10 +170,10 @@ prif_gaspi_co_op (int op, CFI_cdesc_t *a, int result_image, int *stat,
    size.  The trampoline calls the PRIF operation wrapper on one pair,
    keeping the result in X (ARG2_AND_OUT).  */
 
-typedef void (*prif_op_wrapper) (void *arg1, void *arg2_and_out,
-                                 size_t count, void *cdata);
+typedef void (*prif_op_wrapper) (void *arg1, void *arg2_and_out, size_t count,
+                                 void *cdata);
 
-void _gfortran_caf_co_reduce (void *, void *(*) (void *, void *), int, int,
+void _gfortran_caf_co_reduce (void *, void *(*)(void *, void *), int, int,
                               int *, char *, int, size_t);
 
 static _Thread_local prif_op_wrapper current_op;
@@ -201,7 +197,7 @@ co_reduce (gfc_full_t *d, prif_op_wrapper op, void *cdata, int result_image,
   current_op = op;
   current_cdata = cdata;
   _gfortran_caf_co_reduce (
-      d, (void *(*) (void *, void *))(void (*) (void))reduce_trampoline, 0,
+      d, (void *(*)(void *, void *)) (void (*) (void))reduce_trampoline, 0,
       result_image, stat, errmsg, (int)d->dtype.elem_len, errmsg_len);
   current_op = NULL;
   current_cdata = NULL;
@@ -219,9 +215,8 @@ prif_gaspi_co_reduce (CFI_cdesc_t *a, prif_op_wrapper op, void *cdata,
 
 void
 prif_gaspi_co_reduce_bytes (void *p, size_t elem, size_t count,
-                            prif_op_wrapper op, void *cdata,
-                            int result_image, int *stat, char *errmsg,
-                            size_t errmsg_len)
+                            prif_op_wrapper op, void *cdata, int result_image,
+                            int *stat, char *errmsg, size_t errmsg_len)
 {
   gfc_full_t d;
   memset (&d, 0, sizeof d);

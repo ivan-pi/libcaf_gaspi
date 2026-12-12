@@ -62,6 +62,8 @@ endif()
 target_link_libraries(prif_gaspi PRIVATE ${GPI2_LIBRARY_SELECTED}
   Threads::Threads rt)
 
+caf_gaspi_warnings(prif_gaspi)
+
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "LFortran")
   # Without --separate-compilation LFortran emits no code for the module
   # procedures; the code relies on standard reallocation on assignment.
