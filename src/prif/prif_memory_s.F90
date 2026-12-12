@@ -176,6 +176,7 @@ contains
     type(allocation), pointer :: a
     integer(c_int64_t) :: offset
     type(c_ptr) :: p
+    procedure(prif_coarray_cleanup_interface), pointer :: fp
     p = c_heap_alloc(size_in_bytes, offset)
     if (.not. c_associated(p)) then
       call alloc_failed('prif_allocate_coarray', stat, errmsg, errmsg_alloc)
@@ -187,8 +188,13 @@ contains
     a%heap_offset = offset
     a%size = size_in_bytes
     a%local = p
-    if (associated(final_proc)) &
-        a%final_proc = transfer(c_funloc(final_proc), 0_c_intptr_t)
+    if (associated(final_proc)) then
+      ! Through a local pointer: the gfortran 16 snapshot of March 2026
+      ! returns the address of the dummy pointer itself for C_FUNLOC of
+      ! a procedure-pointer dummy argument.
+      fp => final_proc
+      a%final_proc = transfer(c_funloc(fp), 0_c_intptr_t)
+    end if
     allocate (d)
     d%alloc => a
     a%owner => d

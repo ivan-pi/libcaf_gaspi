@@ -221,14 +221,17 @@ contains
     integer(c_int), target :: s
     character(kind=c_char), target :: buf(msg_len)
     integer(c_int) :: root
+    procedure(prif_operation_wrapper_interface), pointer :: op
+    ! Through a local pointer: see prif_allocate_coarray.
+    op => operation_wrapper
     root = 0
     if (present(result_image)) root = result_image
     if (present(stat)) then
-      call c_co_reduce(a, c_funloc(operation_wrapper), cdata, root, &
+      call c_co_reduce(a, c_funloc(op), cdata, root, &
           c_loc(s), c_loc(buf), int(msg_len, c_size_t))
       call finish(s, buf, stat, errmsg, errmsg_alloc)
     else
-      call c_co_reduce(a, c_funloc(operation_wrapper), cdata, root, &
+      call c_co_reduce(a, c_funloc(op), cdata, root, &
           c_null_ptr, c_null_ptr, 0_c_size_t)
     end if
   end subroutine prif_co_reduce
@@ -248,16 +251,18 @@ contains
     integer(c_int), target :: s
     character(kind=c_char), target :: buf(msg_len)
     integer(c_int) :: root
+    procedure(prif_operation_wrapper_interface), pointer :: op
+    op => operation_wrapper
     root = 0
     if (present(result_image)) root = result_image
     if (present(stat)) then
       call c_co_reduce_bytes(a_ptr, element_size, element_count, &
-          c_funloc(operation_wrapper), cdata, root, c_loc(s), c_loc(buf), &
+          c_funloc(op), cdata, root, c_loc(s), c_loc(buf), &
           int(msg_len, c_size_t))
       call finish(s, buf, stat, errmsg, errmsg_alloc)
     else
       call c_co_reduce_bytes(a_ptr, element_size, element_count, &
-          c_funloc(operation_wrapper), cdata, root, c_null_ptr, c_null_ptr, &
+          c_funloc(op), cdata, root, c_null_ptr, c_null_ptr, &
           0_c_size_t)
     end if
   end subroutine prif_co_reduce_cptr
