@@ -31,10 +31,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
-#include <array>
 #include <atomic>
-#include <cstdio>
-#include <utility>
 
 namespace caf_gaspi
 {
@@ -54,10 +51,8 @@ target_rank (int image_index, gaspi_rank_t *rank, const char *what, int *stat,
     }
   if (!team_rank (*current_team, image_index, rank))
     {
-      std::array<char, 96> msg{};
-      std::snprintf (msg.data (), msg.size (), "%s: invalid image index %d",
+      report_errorf (1, stat, errmsg, errmsg_len, "%s: invalid image index %d",
                      what, image_index);
-      report_error (1, msg.data (), stat, errmsg, errmsg_len);
       return false;
     }
   return true;
@@ -66,45 +61,15 @@ target_rank (int image_index, gaspi_rank_t *rank, const char *what, int *stat,
 [[nodiscard]] gaspi_offset_t
 word_offset (caf_token_t token, size_t index)
 {
-  const token_data *t = to_token (token);
-  if (t == nullptr || !t->in_heap)
-    fatal ("lock or event variable outside the symmetric heap");
-  return t->offset + (index * sizeof (gaspi_atomic_value_t));
-}
-
-[[nodiscard]] gaspi_atomic_value_t
-remote_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
-                  gaspi_atomic_value_t add)
-{
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (gaspi_atomic_fetch_add (heap_segment, off, rank, add, &old,
-                                           GASPI_BLOCK));
-  return old;
-}
-
-[[nodiscard]] gaspi_atomic_value_t
-remote_cas (gaspi_offset_t off, gaspi_rank_t rank, gaspi_atomic_value_t expect,
-            gaspi_atomic_value_t desired)
-{
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (gaspi_atomic_compare_swap (heap_segment, off, rank, expect,
-                                              desired, &old, GASPI_BLOCK));
-  return old;
+  return heap_token (token, "lock or event variable").offset
+         + (index * sizeof (gaspi_atomic_value_t));
 }
 
 /* Back off between polls of a remote word.  */
 void
 pause (unsigned attempt)
 {
-  if (attempt < 16)
-    return;
-  if (attempt < 256)
-    sched_yield ();
-  else
-    {
-      const timespec t{ .tv_sec = 0, .tv_nsec = 20000 };
-      nanosleep (&t, nullptr);
-    }
+  backoff (attempt, 16, 256);
 }
 
 } // namespace
@@ -122,10 +87,10 @@ _gfortran_caf_lock (caf_token_t token, size_t index, int image_index,
   if (!target_rank (image_index, &rank, "LOCK", stat, errmsg, errmsg_len))
     return;
   const gaspi_offset_t off = word_offset (token, index);
-  const gaspi_atomic_value_t me = state.rank + 1;
+  const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
   for (unsigned attempt = 0;; ++attempt)
     {
-      const gaspi_atomic_value_t old = remote_cas (off, rank, 0, me);
+      const gaspi_atomic_value_t old = heap_compare_swap (off, rank, 0, me);
       if (old == 0)
         {
           if (acquired_lock != nullptr)
@@ -162,8 +127,8 @@ _gfortran_caf_unlock (caf_token_t token, size_t index, int image_index,
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
   const gaspi_offset_t off = word_offset (token, index);
-  const gaspi_atomic_value_t me = state.rank + 1;
-  const gaspi_atomic_value_t old = remote_cas (off, rank, me, 0);
+  const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
+  const gaspi_atomic_value_t old = heap_compare_swap (off, rank, me, 0);
   if (old == me)
     set_success (stat, errmsg, errmsg_len);
   else if (old == 0)
@@ -186,7 +151,7 @@ _gfortran_caf_event_post (caf_token_t token, size_t index, int image_index,
   /* Segment ordering: our earlier accesses happen before the post.  */
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
-  (void)remote_fetch_add (word_offset (token, index), rank, 1);
+  (void)heap_fetch_add (word_offset (token, index), rank, 1);
   set_success (stat, errmsg, errmsg_len);
 }
 
@@ -199,12 +164,12 @@ _gfortran_caf_event_wait (caf_token_t token, size_t index, int until_count,
       = static_cast<gaspi_atomic_value_t> (until_count > 0 ? until_count : 1);
   for (unsigned attempt = 0;; ++attempt)
     {
-      const gaspi_atomic_value_t count = remote_fetch_add (off, state.rank, 0);
+      const gaspi_atomic_value_t count = heap_fetch_add (off, state.rank, 0);
       if (count >= need)
         {
           /* Subtract NEED; only this image waits on its own events, so
              the count cannot drop below NEED meanwhile.  */
-          (void)remote_fetch_add (off, state.rank, ~need + 1);
+          (void)heap_fetch_add (off, state.rank, ~need + 1);
           break;
         }
       pause (attempt);
@@ -221,6 +186,6 @@ _gfortran_caf_event_query (caf_token_t token, size_t index, int image_index,
   if (!target_rank (image_index, &rank, "EVENT_QUERY", stat, nullptr, 0))
     return;
   *count = static_cast<int> (
-      remote_fetch_add (word_offset (token, index), rank, 0));
+      heap_fetch_add (word_offset (token, index), rank, 0));
   set_success (stat, nullptr, 0);
 }
