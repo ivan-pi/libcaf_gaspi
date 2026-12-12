@@ -116,6 +116,9 @@ struct token_data
   gaspi_offset_t offset = 0; /* Offset in heap_segment, if in_heap.  */
   bool in_heap = false;      /* Lives in the symmetric heap.  */
   bool owning = false;       /* Memory is owned by the token.  */
+  /* Lock of a CRITICAL construct: its image index is one of the initial
+     team, whatever team is current.  */
+  bool critical = false;
   /* Token that the library hands to an accessor.  Its memory is the
      add_data of the request on the calling image; accessors use it to
      fetch values (e.g. vector subscripts) from there.  */
@@ -327,19 +330,29 @@ team_rank (const team &t, int image_index, gaspi_rank_t *rank)
 
 /* Synchronisation (sync.cc).  */
 void sync_init ();
-/* Complete the requests posted by the application thread.  */
+/* Complete the requests posted by the application thread.  Requests to
+   images that have failed may complete with an error; that is not
+   fatal.  */
 void wait_all_queues ();
+/* Post a request with POST (a GASPI call), first completing the
+   requests already in the queue if it is full.  */
+template <typename Post>
+[[nodiscard]] gaspi_return_t
+post_request (Post post)
+{
+  for (;;)
+    {
+      const gaspi_return_t ret = post ();
+      if (ret != GASPI_QUEUE_FULL)
+        return ret;
+      wait_all_queues ();
+    }
+}
 /* Barrier over all images, for start-up.  */
 void barrier_all ();
 /* Barrier over the images of T (dissemination, log2 n rounds).
    Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
 [[nodiscard]] int team_sync (const team &t);
-/* The same, for implicit synchronisation without a STAT=.  */
-inline void
-team_barrier (const team &t)
-{
-  (void)team_sync (t);
-}
 /* Synchronise with PARTNERS (SYNC IMAGES: pairwise, notification
    based).  Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
 [[nodiscard]] int pairwise_sync (const std::vector<gaspi_rank_t> &partners);
@@ -347,6 +360,14 @@ team_barrier (const team &t)
    STAT/ERRMSG.  */
 void finish_sync (int result, const char *what, int *stat, char *errmsg,
                   size_t errmsg_len);
+/* The same for an implicit synchronisation, which reports a stopped or
+   failed image only if STAT is present.  */
+inline void
+finish_sync_if_stat (int result, const char *what, int *stat, char *errmsg,
+                     size_t errmsg_len)
+{
+  finish_sync (stat != nullptr ? result : 0, what, stat, errmsg, errmsg_len);
+}
 
 /* Error handling (error.cc).  */
 [[noreturn]] void fatal (const char *fmt, ...)
@@ -474,6 +495,9 @@ void status_init ();
 [[nodiscard]] int image_state (gaspi_rank_t rank);
 /* Ping RANK; mark it failed and return false if it does not answer.  */
 [[nodiscard]] bool check_alive (gaspi_rank_t rank);
+/* After a request of ours completed with an error: true if a peer that
+   GPI-2 marks as unreachable has failed (the error is then expected).  */
+[[nodiscard]] bool unreachable_peer_failed ();
 [[nodiscard]] bool any_failed ();
 void announce_stopped ();
 void wait_all_terminated ();

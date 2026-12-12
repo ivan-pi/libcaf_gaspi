@@ -292,7 +292,11 @@ _gfortran_caf_stop_numeric (int code, bool quiet)
 extern "C" void
 _gfortran_caf_stop_str (const char *string, size_t len, bool quiet)
 {
-  announce_stop (quiet, "STOP", string, len);
+  /* A STOP without a stop code prints nothing, as in libgfortran.  */
+  if (string != nullptr)
+    announce_stop (quiet, "STOP", string, len);
+  else if (!quiet)
+    report_exception ();
   normal_exit (0);
 }
 
