@@ -386,19 +386,19 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
           size = 0;
         }
 
-      const reply_part first = transact (kind, flags, data, size);
-      am_buffer reply (first.header.total);
-      if (first.header.length > 0)
-        std::memcpy (reply.data (), first.data, first.header.length);
+      const auto [first, head] = transact (kind, flags, data, size);
+      am_buffer reply (head.total);
+      if (head.length > 0)
+        std::memcpy (reply.data (), first, head.length);
       /* Large replies come back in parts.  */
-      std::uint64_t got = first.header.length;
-      while (got < first.header.total)
+      std::uint64_t got = head.length;
+      while (got < head.total)
         {
-          const reply_part part
+          const auto [bytes, part]
               = transact (part_fetch, 0, reinterpret_cast<const char *> (&got),
                           sizeof got);
-          std::memcpy (reply.data () + got, part.data, part.header.length);
-          got += part.header.length;
+          std::memcpy (reply.data () + got, bytes, part.length);
+          got += part.length;
         }
       return reply;
     }
