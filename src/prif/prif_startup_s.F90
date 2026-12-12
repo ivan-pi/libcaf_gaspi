@@ -37,6 +37,7 @@ contains
       return
     end if
     call caf_init(c_null_ptr, c_null_ptr)
+    call prif_gaspi_start()
     initialized = .true.
     stat = 0
   end subroutine prif_init

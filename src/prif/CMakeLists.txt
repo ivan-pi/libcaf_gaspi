@@ -20,6 +20,8 @@ add_library(prif_gaspi SHARED
   prif.F90
   prif_common_s.F90
   prif_collectives_s.F90
+  prif_memory_s.F90
+  prif_runtime.cc
   prif_startup_s.F90
   prif_stub_s.F90)
 
@@ -60,9 +62,10 @@ target_link_libraries(prif_gaspi PRIVATE ${GPI2_LIBRARY_SELECTED}
   Threads::Threads rt)
 
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "LFortran")
-  # Without it LFortran emits no code for the module procedures.
+  # Without --separate-compilation LFortran emits no code for the module
+  # procedures; the code relies on standard reallocation on assignment.
   target_compile_options(prif_gaspi PRIVATE
-    $<$<COMPILE_LANGUAGE:Fortran>:--separate-compilation>)
+    $<$<COMPILE_LANGUAGE:Fortran>:--separate-compilation --realloc-lhs-arrays>)
 endif()
 
 install(TARGETS prif_gaspi
