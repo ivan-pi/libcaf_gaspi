@@ -25,8 +25,9 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 /* Teams (F2023 11.7.9 FORM TEAM, 11.1.5 CHANGE TEAM, 11.7.8 SYNC TEAM).
    A team records the GASPI ranks of its images in image index order;
-   team operations need no GASPI groups.  Barriers and collectives in a
-   team run over a tree of its members (collectives.cc).  Coarrays
+   team operations need no GASPI groups.  Barriers in a team are
+   dissemination barriers over its members (sync.cc), collectives run
+   over a tree of them (collectives.cc).  Coarrays
    allocated while a team is current come from the symmetric heap of
    its members only; END TEAM frees them again, which returns the heap
    of every member to the same state.  */
@@ -34,7 +35,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include "caf_gaspi.h"
 
 #include <algorithm>
-#include <atomic>
+#include <numeric>
 #include <utility>
 
 namespace caf_gaspi
@@ -54,10 +55,8 @@ teams_init ()
 {
   team &t = initial_team ();
   t.members.resize (state.nranks);
-  for (gaspi_rank_t r = 0; r < state.nranks; ++r)
-    t.members[r] = r;
+  std::iota (t.members.begin (), t.members.end (), gaspi_rank_t{ 0 });
   t.index = static_cast<int> (state.rank);
-  t.number = -1;
   current_team = &t;
 }
 
@@ -80,8 +79,9 @@ select_team (const caf_team_t *team_var, const int *team_number)
   /* A sibling of the current team (F2023 9.6).  As an extension, like
      libcaf_shmem, also a team formed in the current team.  */
   const team &cur = *current_team;
-  for (const auto &family : { cur.siblings, cur.children })
+  for (const auto *candidate : { &cur.siblings, &cur.children })
     {
+      const auto &family = *candidate;
       if (!family)
         continue;
       const auto it = family->find (*team_number);
@@ -285,8 +285,6 @@ _gfortran_caf_sync_team (caf_team_t team, int *stat, char *errmsg,
                     stat, errmsg, errmsg_len);
       return;
     }
-  wait_all_queues ();
-  std::atomic_thread_fence (std::memory_order_seq_cst);
   finish_sync (team_sync (*t), "SYNC TEAM", stat, errmsg, errmsg_len);
 }
 

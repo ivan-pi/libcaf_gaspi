@@ -35,7 +35,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -56,8 +55,6 @@ using receiver_t
                 const size_t, const size_t *, const size_t *);
 using is_present_t = void (*) (void *, const int *, int32_t *, void *,
                                caf_token_t, const size_t);
-
-constexpr std::size_t payload_alignment = 16;
 
 /* Accessors are registered with the getter type; cast through a generic
    function pointer type to call them with their actual type.  */
@@ -104,8 +101,7 @@ public:
   void
   align ()
   {
-    buf_.resize ((buf_.size () + payload_alignment - 1) / payload_alignment
-                 * payload_alignment);
+    buf_.resize (align_up (buf_.size (), payload_alignment));
   }
 
   /* Reserve N bytes and return their position.  */
@@ -133,8 +129,8 @@ private:
   am_buffer buf_;
 };
 
-/* Reader over a payload or reply.  BASE must be 16-byte aligned for
-   align () to yield aligned addresses.  */
+/* Reader over a payload or reply.  BASE must be aligned to
+   payload_alignment for align () to yield aligned addresses.  */
 class reader
 {
 public:
@@ -162,8 +158,7 @@ public:
   void
   align ()
   {
-    pos_ = (pos_ + payload_alignment - 1) / payload_alignment
-           * payload_alignment;
+    pos_ = align_up (pos_, payload_alignment);
   }
 
 private:
@@ -199,37 +194,36 @@ get_desc (reader &r, full_descriptor *d, void *base)
     d->dim[i] = r.get<descriptor_dimension> ();
 }
 
-/* Copy the elements of D, in array element order, to OUT.  Each
-   element has elem_len bytes; consecutive elements are span bytes
-   apart times the stride.  */
+/* An array by value: dtype, bounds, byte count and, aligned, its
+   elements in array element order.  */
 void
-pack (const gfc_descriptor_t *d, char *out)
+put_array (writer &w, const gfc_descriptor_t *d)
 {
-  const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
-  for_each_element (d, [&] (const char *p) {
-    std::memcpy (out, p, elem);
-    out += elem;
-  });
-}
-
-/* Make D describe a contiguous array with the given bounds.  */
-void
-set_contiguous (gfc_descriptor_t *d, int rank, const index_type *lb,
-                const index_type *ub, std::size_t elem)
-{
-  index_type stride = 1;
-  index_type offset = 0;
+  const int rank = GFC_DESCRIPTOR_RANK (d);
+  w.put (d->dtype);
   for (int i = 0; i < rank; ++i)
     {
-      d->dim[i].lower_bound = lb[i];
-      d->dim[i]._ubound = ub[i];
-      d->dim[i]._stride = stride;
-      offset -= lb[i] * stride;
-      stride *= std::max<index_type> (ub[i] - lb[i] + 1, 0);
+      w.put (d->dim[i].lower_bound);
+      w.put (d->dim[i]._ubound);
     }
-  d->offset = static_cast<std::size_t> (offset);
-  d->span = static_cast<index_type> (elem);
-  d->dtype.rank = static_cast<signed char> (rank);
+  const std::size_t bytes = count_elements (d) * GFC_DESCRIPTOR_SIZE (d);
+  w.put (static_cast<std::uint64_t> (bytes));
+  w.align ();
+  if (bytes > 0)
+    pack (d, w.at (w.reserve (bytes)));
+}
+
+using bounds = std::array<index_type, GFC_MAX_DIMENSIONS>;
+
+/* The RANK pairs of bounds written by put_array.  */
+void
+get_bounds (reader &r, int rank, bounds &lb, bounds &ub)
+{
+  for (std::size_t i = 0; i < static_cast<std::size_t> (rank); ++i)
+    {
+      lb[i] = r.get<index_type> ();
+      ub[i] = r.get<index_type> ();
+    }
 }
 
 /* Where the data behind a token lives, as sent in a request: an offset
@@ -250,13 +244,12 @@ is_callback (caf_token_t token)
 [[nodiscard]] location
 token_location (caf_token_t token)
 {
-  token_data *t = to_token (token);
-  if (t != nullptr && t->callback)
-    return { .value = reinterpret_cast<std::uintptr_t> (t->local),
+  if (is_callback (token))
+    return { .value
+             = reinterpret_cast<std::uintptr_t> (to_token (token)->local),
              .absolute = true };
-  if (t == nullptr || !t->in_heap)
-    fatal ("coindexed access to a coarray outside the symmetric heap");
-  return { .value = t->offset, .absolute = false };
+  return { .value = heap_token (token, "coindexed access to a coarray").offset,
+           .absolute = false };
 }
 
 /* Map IMAGE_INDEX to a rank, or report an error.  Requests through a
@@ -278,11 +271,9 @@ image_to_rank (caf_token_t token, int image_index, gaspi_rank_t *rank,
     }
   if (!team_rank (*t, image_index, rank))
     {
-      std::array<char, 96> msg{};
-      std::snprintf (msg.data (), msg.size (),
+      report_errorf (1, stat, nullptr, 0,
                      "coindexed access: invalid image index %d (1 to %d)",
                      image_index, t->size ());
-      report_error (1, msg.data (), stat, nullptr, 0);
       return false;
     }
   return true;
@@ -355,11 +346,10 @@ callback_token (const common_part &c, int caller_image)
 struct get_result
 {
   std::size_t charlen = 0;
-  bool is_array = false;
   int rank = 0;
   dtype_type dtype{};
-  std::array<index_type, GFC_MAX_DIMENSIONS> lb{};
-  std::array<index_type, GFC_MAX_DIMENSIONS> ub{};
+  bounds lb{};
+  bounds ub{};
   am_buffer reply; /* Owns the data.  */
   std::size_t data_offset = 0;
   std::size_t size = 0;
@@ -409,21 +399,8 @@ handle_get (int caller_image, char *payload, std::size_t size)
       dst.dtype = dst_dtype;
       getter (c.add_data, &caller_image, &dst, &free_buffer, src_ptr,
               &cb_token, 0, dst_charlen_p, src_charlen_p);
-      gfc_descriptor_t *d = as_desc (&dst);
-      const int rank = GFC_DESCRIPTOR_RANK (d);
-      const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
-      const std::size_t n = count_elements (d);
       w.put (static_cast<std::uint64_t> (dst_charlen));
-      w.put (dst.dtype);
-      for (int i = 0; i < rank; ++i)
-        {
-          w.put (d->dim[i].lower_bound);
-          w.put (d->dim[i]._ubound);
-        }
-      w.put (static_cast<std::uint64_t> (n * elem));
-      w.align ();
-      if (n > 0)
-        pack (d, w.at (w.reserve (n * elem)));
+      put_array (w, as_desc (&dst));
       if (free_buffer != 0)
         std::free (dst.base_addr);
     }
@@ -476,13 +453,9 @@ handle_send (int caller_image, char *payload, std::size_t size)
     {
       src_desc.dtype = r.get<dtype_type> ();
       const int rank = src_desc.dtype.rank;
-      std::array<index_type, GFC_MAX_DIMENSIONS> lb{};
-      std::array<index_type, GFC_MAX_DIMENSIONS> ub{};
-      for (int i = 0; i < rank; ++i)
-        {
-          lb[static_cast<std::size_t> (i)] = r.get<index_type> ();
-          ub[static_cast<std::size_t> (i)] = r.get<index_type> ();
-        }
+      bounds lb{};
+      bounds ub{};
+      get_bounds (r, rank, lb, ub);
       const auto bytes = r.get<std::uint64_t> ();
       r.align ();
       src_desc.base_addr = r.take (bytes);
@@ -580,13 +553,8 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
   reader r (res.reply.data (), res.reply.size ());
   res.charlen = r.get<std::uint64_t> ();
   res.dtype = r.get<dtype_type> ();
-  res.is_array = want_array;
   res.rank = want_array ? res.dtype.rank : 0;
-  for (int i = 0; i < res.rank; ++i)
-    {
-      res.lb[static_cast<std::size_t> (i)] = r.get<index_type> ();
-      res.ub[static_cast<std::size_t> (i)] = r.get<index_type> ();
-    }
+  get_bounds (r, res.rank, res.lb, res.ub);
   res.size = r.get<std::uint64_t> ();
   r.align ();
   res.data_offset
@@ -624,21 +592,7 @@ remote_send (gaspi_rank_t rank, caf_token_t token,
   if (opt_dst_desc != nullptr)
     put_desc (w, opt_dst_desc);
   if (opt_src_desc != nullptr)
-    {
-      const int r = GFC_DESCRIPTOR_RANK (opt_src_desc);
-      w.put (opt_src_desc->dtype);
-      for (int i = 0; i < r; ++i)
-        {
-          w.put (opt_src_desc->dim[i].lower_bound);
-          w.put (opt_src_desc->dim[i]._ubound);
-        }
-      const std::size_t bytes
-          = count_elements (opt_src_desc) * GFC_DESCRIPTOR_SIZE (opt_src_desc);
-      w.put (static_cast<std::uint64_t> (bytes));
-      w.align ();
-      if (bytes > 0)
-        pack (opt_src_desc, w.at (w.reserve (bytes)));
-    }
+    put_array (w, opt_src_desc);
   else
     {
       /* For characters SRC_SIZE is the size of one character.  */
@@ -737,8 +691,7 @@ _gfortran_caf_get_from_remote (
     const int accessor_index, void *add_data, const size_t add_data_size,
     int *stat, caf_team_t *team, int *team_number)
 {
-  if (stat != nullptr)
-    *stat = 0;
+  set_success (stat, nullptr, 0);
   gaspi_rank_t rank = 0;
   if (!image_to_rank (token, image_index, &rank, stat, team, team_number))
     return;
@@ -786,8 +739,7 @@ _gfortran_caf_send_to_remote (
     void *add_data, const size_t add_data_size, int *stat, caf_team_t *team,
     int *team_number)
 {
-  if (stat != nullptr)
-    *stat = 0;
+  set_success (stat, nullptr, 0);
   gaspi_rank_t rank = 0;
   if (!image_to_rank (token, image_index, &rank, stat, team, team_number))
     return;
@@ -809,8 +761,7 @@ _gfortran_caf_transfer_between_remotes (
     caf_team_t *dst_team, int *dst_team_number, caf_team_t *src_team,
     int *src_team_number)
 {
-  if (src_stat != nullptr)
-    *src_stat = 0;
+  set_success (src_stat, nullptr, 0);
   gaspi_rank_t src_rank = 0;
   if (!image_to_rank (src_token, src_image_index, &src_rank, src_stat,
                       src_team, src_team_number))
@@ -823,8 +774,7 @@ _gfortran_caf_transfer_between_remotes (
   if (res.failed)
     return;
 
-  if (dst_stat != nullptr)
-    *dst_stat = 0;
+  set_success (dst_stat, nullptr, 0);
   gaspi_rank_t dst_rank = 0;
   if (!image_to_rank (dst_token, dst_image_index, &dst_rank, dst_stat,
                       dst_team, dst_team_number))
@@ -843,10 +793,10 @@ _gfortran_caf_transfer_between_remotes (
   full_descriptor tmp{};
   tmp.base_addr = const_cast<char *> (res.data ());
   tmp.dtype = res.dtype;
-  set_contiguous (reinterpret_cast<gfc_descriptor_t *> (&tmp), res.rank,
-                  res.lb.data (), res.ub.data (), res.dtype.elem_len);
-  (void)remote_send (
-      dst_rank, dst_token, opt_dst_desc, opt_dst_charlen, nullptr, 0,
-      opt_src_charlen, reinterpret_cast<gfc_descriptor_t *> (&tmp),
-      dst_access_index, dst_add_data, dst_add_data_size, dst_stat);
+  set_contiguous (as_desc (&tmp), res.rank, res.lb.data (), res.ub.data (),
+                  res.dtype.elem_len);
+  (void)remote_send (dst_rank, dst_token, opt_dst_desc, opt_dst_charlen,
+                     nullptr, 0, opt_src_charlen, as_desc (&tmp),
+                     dst_access_index, dst_add_data, dst_add_data_size,
+                     dst_stat);
 }

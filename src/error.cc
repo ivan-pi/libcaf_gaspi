@@ -28,6 +28,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <GASPI_Ext.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -41,18 +42,11 @@ fatal (const char *fmt, ...)
 {
   std::va_list ap;
   va_start (ap, fmt);
-  std::fprintf (stderr,
-                "libcaf_gaspi: image %d: ", static_cast<int> (state.rank) + 1);
+  std::fprintf (stderr, "libcaf_gaspi: image %d: ", initial_image_index ());
   std::vfprintf (stderr, fmt, ap);
   std::fputc ('\n', stderr);
   va_end (ap);
   terminate_all (1);
-}
-
-void
-not_implemented (const char *what)
-{
-  fatal ("%s is not implemented yet", what);
 }
 
 void
@@ -84,6 +78,18 @@ report_error (int code, const char *msg, int *stat, char *errmsg,
     fatal ("%s", msg);
   *stat = code;
   copy_errmsg (msg, errmsg, errmsg_len);
+}
+
+void
+report_errorf (int code, int *stat, char *errmsg, std::size_t errmsg_len,
+               const char *fmt, ...)
+{
+  std::array<char, 96> msg{};
+  std::va_list ap;
+  va_start (ap, fmt);
+  (void)std::vsnprintf (msg.data (), msg.size (), fmt, ap);
+  va_end (ap);
+  report_error (code, msg.data (), stat, errmsg, errmsg_len);
 }
 
 void

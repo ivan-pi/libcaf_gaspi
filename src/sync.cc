@@ -31,24 +31,11 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cstdio>
-#include <utility>
+#include <limits>
 #include <vector>
 
 namespace caf_gaspi
 {
-
-void
-sync_init ()
-{
-  gaspi_number_t max_notifications = 0;
-  CAF_GASPI_CHECK (gaspi_notification_num (&max_notifications));
-  if (max_notifications < 3U * state.nranks)
-    fatal ("GPI-2 supports only %u notifications, fewer than images",
-           static_cast<unsigned> (max_notifications));
-  CAF_GASPI_CHECK (gaspi_segment_create (sync_segment, 64, GASPI_GROUP_ALL,
-                                         GASPI_BLOCK, GASPI_MEM_INITIALIZED));
-}
 
 void
 wait_all_queues ()
@@ -72,31 +59,20 @@ barrier_all ()
    whose value is 4 * the new count + a status code (0 none, 1 an image
    was found stopped, 2 found failed); values only grow, so a later one
    may stand for several.  While waiting, a partner that has
-   stopped or failed ends the wait with the corresponding status.
-   Channels: 0 SYNC IMAGES, 1 unused, 2 barriers.  */
+   stopped or failed ends the wait with the corresponding status.  */
 namespace
 {
 
-constexpr std::size_t num_channels = 3;
+/* SYNC IMAGES and barriers count separately.  */
+constexpr std::size_t images_channel = 0;
+constexpr std::size_t barrier_channel = 1;
+constexpr std::size_t num_channels = 2;
 
 struct counters
 {
   std::array<std::vector<gaspi_notification_t>, num_channels> sent;
   std::array<std::vector<gaspi_notification_t>, num_channels> seen;
   std::array<std::vector<gaspi_notification_t>, num_channels> consumed;
-
-  void
-  init ()
-  {
-    if (!sent[0].empty ())
-      return;
-    for (std::size_t c = 0; c < num_channels; ++c)
-      {
-        sent[c].assign (state.nranks, 0);
-        seen[c].assign (state.nranks, 0);
-        consumed[c].assign (state.nranks, 0);
-      }
-  }
 } counts;
 
 [[nodiscard]] gaspi_notification_id_t
@@ -147,7 +123,7 @@ wait_partner (gaspi_rank_t r, std::size_t ch)
 {
   auto &seen = counts.seen[ch][r];
   auto &consumed = counts.consumed[ch][r];
-  auto last_check = std::chrono::steady_clock::now ();
+  liveness_probe probe (r);
   std::chrono::steady_clock::time_point gone_since{};
   for (unsigned attempt = 0; (seen >> 2) <= consumed; ++attempt)
     {
@@ -172,20 +148,9 @@ wait_partner (gaspi_rank_t r, std::size_t ch)
           else if (now - gone_since > std::chrono::milliseconds (200))
             return st;
         }
-      const auto now = std::chrono::steady_clock::now ();
-      if (now - last_check > std::chrono::seconds (1))
-        {
-          last_check = now;
-          if (!check_alive (r))
-            return CAF_STAT_FAILED_IMAGE;
-        }
-      if (attempt > 2048)
-        {
-          const timespec t{ .tv_sec = 0, .tv_nsec = 20000 };
-          nanosleep (&t, nullptr);
-        }
-      else if (attempt > 64)
-        sched_yield ();
+      if (!probe.alive ())
+        return CAF_STAT_FAILED_IMAGE;
+      backoff (attempt);
     }
   ++consumed;
   return code_status (seen & 3);
@@ -195,20 +160,41 @@ wait_partner (gaspi_rank_t r, std::size_t ch)
 void
 drain_queue ()
 {
+  /* Without the maximum, never drain here.  */
+  static const gaspi_number_t max = [] {
+    gaspi_number_t n = 0;
+    return gaspi_queue_size_max (&n) == GASPI_SUCCESS
+               ? n
+               : std::numeric_limits<gaspi_number_t>::max ();
+  }();
   gaspi_number_t used = 0;
-  gaspi_number_t max = 0;
-  if (gaspi_queue_size (main_queue, &used) == GASPI_SUCCESS
-      && gaspi_queue_size_max (&max) == GASPI_SUCCESS && used > max / 2)
+  if (gaspi_queue_size (main_queue, &used) == GASPI_SUCCESS && used > max / 2)
     (void)gaspi_wait (main_queue, 5000);
 }
 
 } // namespace
 
-int
-pairwise_sync (const std::vector<gaspi_rank_t> &partners, int channel)
+void
+sync_init ()
 {
-  counts.init ();
-  const auto ch = static_cast<std::size_t> (channel);
+  gaspi_number_t max_notifications = 0;
+  CAF_GASPI_CHECK (gaspi_notification_num (&max_notifications));
+  if (max_notifications < num_channels * state.nranks)
+    fatal ("GPI-2 supports only %u notifications, fewer than images",
+           static_cast<unsigned> (max_notifications));
+  (void)create_segment (sync_segment, 64, GASPI_MEM_INITIALIZED);
+  for (std::size_t c = 0; c < num_channels; ++c)
+    {
+      counts.sent[c].assign (state.nranks, 0);
+      counts.seen[c].assign (state.nranks, 0);
+      counts.consumed[c].assign (state.nranks, 0);
+    }
+}
+
+int
+pairwise_sync (const std::vector<gaspi_rank_t> &partners)
+{
+  constexpr std::size_t ch = images_channel;
   /* Our coindexed writes are complete (they are synchronous); make our
      own memory operations visible before notifying.  */
   std::atomic_thread_fence (std::memory_order_seq_cst);
@@ -230,8 +216,7 @@ team_sync (const team &t)
      2^k places after it and waits for the one 2^k places before it;
      after ceil(log2 n) rounds everyone has heard, directly or not, from
      everyone.  */
-  counts.init ();
-  constexpr std::size_t ch = 2;
+  constexpr std::size_t ch = barrier_channel;
   const auto n = static_cast<std::size_t> (t.size ());
   const auto me = static_cast<std::size_t> (t.index);
   std::atomic_thread_fence (std::memory_order_seq_cst);
@@ -276,12 +261,6 @@ team_sync (const team &t)
 }
 
 void
-team_barrier (const team &t)
-{
-  (void)team_sync (t);
-}
-
-void
 finish_sync (int result, const char *what, int *stat, char *errmsg,
              size_t errmsg_len)
 {
@@ -290,10 +269,8 @@ finish_sync (int result, const char *what, int *stat, char *errmsg,
       set_success (stat, errmsg, errmsg_len);
       return;
     }
-  std::array<char, 96> msg{};
-  std::snprintf (msg.data (), msg.size (), "%s: %s image", what,
+  report_errorf (result, stat, errmsg, errmsg_len, "%s: %s image", what,
                  result == CAF_STAT_FAILED_IMAGE ? "failed" : "stopped");
-  report_error (result, msg.data (), stat, errmsg, errmsg_len);
 }
 
 } // namespace caf_gaspi
@@ -303,13 +280,10 @@ using namespace caf_gaspi;
 extern "C" void
 _gfortran_caf_sync_all (int *stat, char *errmsg, size_t errmsg_len)
 {
-  /* SYNC ALL synchronises the images of the current team: a tree
-     barrier (log2 n rounds) that reports stopped and failed images.  */
-  wait_all_queues ();
-  std::atomic_thread_fence (std::memory_order_seq_cst);
+  /* SYNC ALL synchronises the images of the current team; the barrier
+     reports stopped and failed images.  */
   finish_sync (team_sync (*current_team), "SYNC ALL", stat, errmsg,
                errmsg_len);
-  std::atomic_thread_fence (std::memory_order_seq_cst);
 }
 
 extern "C" void
@@ -357,6 +331,6 @@ _gfortran_caf_sync_images (int count, int images[], int *stat, char *errmsg,
             partners.push_back (r);
         }
     }
-  finish_sync (pairwise_sync (partners, 0), "SYNC IMAGES", stat, errmsg,
+  finish_sync (pairwise_sync (partners), "SYNC IMAGES", stat, errmsg,
                errmsg_len);
 }

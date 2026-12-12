@@ -68,13 +68,11 @@ put_seed (std::uint64_t base)
   GFC_FULL_ARRAY_DESCRIPTOR (1, void) d{};
   d.base_addr = seed.data ();
   d.dtype.elem_len = sizeof (int32_t);
-  d.dtype.rank = 1;
   d.dtype.type = BT_INTEGER;
-  d.span = sizeof (int32_t);
-  d.dim[0].lower_bound = 1;
-  d.dim[0]._ubound = n;
-  d.dim[0]._stride = 1;
-  d.offset = static_cast<size_t> (-1);
+  const index_type lb = 1;
+  const index_type ub = n;
+  caf_gaspi::set_contiguous (reinterpret_cast<gfc_descriptor_t *> (&d), 1, &lb,
+                             &ub, sizeof (int32_t));
   _gfortran_random_seed_i4 (nullptr, reinterpret_cast<gfc_array_void *> (&d),
                             nullptr);
 }
@@ -87,7 +85,7 @@ extern "C" void
 _gfortran_caf_random_init (bool repeatable, bool image_distinct)
 {
   constexpr std::uint64_t fixed = 57911963;
-  const std::uint64_t image = state.rank + 1;
+  const auto image = static_cast<std::uint64_t> (initial_image_index ());
   if (repeatable)
     put_seed (image_distinct ? fixed + (image << 32) : fixed);
   else if (image_distinct)
