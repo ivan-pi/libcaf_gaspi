@@ -45,6 +45,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <GASPI_Ext.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -194,6 +195,14 @@ using namespace caf_gaspi;
 extern "C" void
 prif_gaspi_start ()
 {
+  /* A PRIF program need not call prif_stop: its main program may just
+     return, as Caffeine's test driver does.  Terminate normally then
+     too (announce the stop and wait for the other images), or an image
+     still waiting for this one would see it fail.  After prif_stop,
+     error stop or fail image this does nothing: the runtime has
+     finalized already, or the image left with _exit.  */
+  if (std::atexit ([] { _gfortran_caf_finalize (); }) != 0)
+    fatal ("prif_init: cannot register the exit handler");
   heap_bytes = size_from_env ("CAF_GASPI_HEAP_SIZE", default_heap_size);
   heap_bytes = align_up (heap_bytes, 64);
   local_bytes = align_up (heap_bytes / 4, local_heap_alignment);
