@@ -82,7 +82,8 @@ caf_test(stop_code EXIT_CODE 3)
 caf_test(error_stop EXIT_CODE 7 SHMEM_BROKEN_FROM 2)
 # libcaf_shmem has no fixed heap and the allocation succeeds lazily.
 caf_test(heap_exhausted GASPI_ONLY)
-caf_test(large_transfer IMAGES 1 2 4)
+# libcaf_shmem 16.2 crashes intermittently (SIGSEGV) on these transfers.
+caf_test(large_transfer IMAGES 1 2 4 SHMEM_BROKEN_FROM 1)
 caf_test(get_put_scalar)
 caf_test(get_put_array)
 caf_test(alloc_coarray_access)
@@ -108,6 +109,7 @@ caf_test(fail_image SHMEM_BROKEN_FROM 2)
 caf_test(stopped_image SHMEM_BROKEN_FROM 2)
 # The killed image ends the job with status 137 (SIGKILL).
 caf_test(killed_image EXIT_CODE nonzero GASPI_ONLY IMAGES 4 7)
+caf_test(access_failed GASPI_ONLY IMAGES 4 7)
 # libcaf_shmem 16.2 supports only integer and real(4/8) in CO_SUM,
 # CO_MIN and CO_MAX.
 caf_test(collectives_more_types GASPI_ONLY)

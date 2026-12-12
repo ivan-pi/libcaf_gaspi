@@ -363,6 +363,7 @@ struct get_result
   am_buffer reply; /* Owns the data.  */
   std::size_t data_offset = 0;
   std::size_t size = 0;
+  bool failed = false; /* Target stopped or failed; STAT= is set.  */
 
   [[nodiscard]] const char *
   data () const
@@ -536,7 +537,7 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
             const size_t *opt_src_charlen, size_t dst_size,
             const size_t *opt_dst_charlen, const gfc_descriptor_t *dst_desc,
             bool want_array, int accessor, void *add_data,
-            size_t add_data_size)
+            size_t add_data_size, int *stat)
 {
   writer w;
   put_common (w, token_location (token), accessor, add_data, add_data_size);
@@ -566,7 +567,16 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
     put_desc (w, opt_src_desc);
 
   get_result res;
-  res.reply = am_call (rank, am_kind::get, w.buffer ());
+  int status = 0;
+  res.reply = am_call (rank, am_kind::get, w.buffer (),
+                       stat != nullptr ? &status : nullptr);
+  if (status != 0)
+    {
+      report_error (status, "coindexed read from a stopped or failed image",
+                    stat, nullptr, 0);
+      res.failed = true;
+      return res;
+    }
   reader r (res.reply.data (), res.reply.size ());
   res.charlen = r.get<std::uint64_t> ();
   res.dtype = r.get<dtype_type> ();
@@ -584,13 +594,13 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
   return res;
 }
 
-void
+[[nodiscard]] bool
 remote_send (gaspi_rank_t rank, caf_token_t token,
              const gfc_descriptor_t *opt_dst_desc,
              const size_t *opt_dst_charlen, const void *src_data,
              size_t src_size, const size_t *opt_src_charlen,
              const gfc_descriptor_t *opt_src_desc, int accessor,
-             void *add_data, size_t add_data_size)
+             void *add_data, size_t add_data_size, int *stat)
 {
   writer w;
   put_common (w, token_location (token), accessor, add_data, add_data_size);
@@ -639,7 +649,16 @@ remote_send (gaspi_rank_t rank, caf_token_t token,
       w.align ();
       w.put_bytes (src_data, bytes);
     }
-  (void)am_call (rank, am_kind::send, w.buffer ());
+  int status = 0;
+  (void)am_call (rank, am_kind::send, w.buffer (),
+                 stat != nullptr ? &status : nullptr);
+  if (status != 0)
+    {
+      report_error (status, "coindexed write to a stopped or failed image",
+                    stat, nullptr, 0);
+      return false;
+    }
+  return true;
 }
 
 /* Store a get_result into the caller's destination.  */
@@ -726,7 +745,9 @@ _gfortran_caf_get_from_remote (
   const get_result res
       = remote_get (rank, token, opt_src_desc, opt_src_charlen, dst_size,
                     opt_dst_charlen, opt_dst_desc, opt_dst_desc != nullptr,
-                    accessor_index, add_data, add_data_size);
+                    accessor_index, add_data, add_data_size, stat);
+  if (res.failed)
+    return;
   store_result (res, dst_data, opt_dst_desc, may_realloc_dst, opt_dst_charlen);
 }
 
@@ -770,9 +791,9 @@ _gfortran_caf_send_to_remote (
   gaspi_rank_t rank = 0;
   if (!image_to_rank (token, image_index, &rank, stat, team, team_number))
     return;
-  remote_send (rank, token, opt_dst_desc, opt_dst_charlen, src_data, src_size,
-               opt_src_charlen, opt_src_desc, accessor_index, add_data,
-               add_data_size);
+  (void)remote_send (rank, token, opt_dst_desc, opt_dst_charlen, src_data,
+                     src_size, opt_src_charlen, opt_src_desc, accessor_index,
+                     add_data, add_data_size, stat);
 }
 
 extern "C" void
@@ -795,10 +816,12 @@ _gfortran_caf_transfer_between_remotes (
                       src_team, src_team_number))
     return;
 
-  const get_result res
-      = remote_get (src_rank, src_token, opt_src_desc, opt_src_charlen,
-                    src_size, opt_dst_charlen, nullptr, !scalar_transfer,
-                    src_access_index, src_add_data, src_add_data_size);
+  const get_result res = remote_get (
+      src_rank, src_token, opt_src_desc, opt_src_charlen, src_size,
+      opt_dst_charlen, nullptr, !scalar_transfer, src_access_index,
+      src_add_data, src_add_data_size, src_stat);
+  if (res.failed)
+    return;
 
   if (dst_stat != nullptr)
     *dst_stat = 0;
@@ -811,10 +834,10 @@ _gfortran_caf_transfer_between_remotes (
     {
       /* The data now has the destination's character length.  */
       const size_t len = res.charlen;
-      remote_send (dst_rank, dst_token, opt_dst_desc, opt_dst_charlen,
-                   res.data (), src_size,
-                   opt_dst_charlen != nullptr ? &len : nullptr, nullptr,
-                   dst_access_index, dst_add_data, dst_add_data_size);
+      (void)remote_send (
+          dst_rank, dst_token, opt_dst_desc, opt_dst_charlen, res.data (),
+          src_size, opt_dst_charlen != nullptr ? &len : nullptr, nullptr,
+          dst_access_index, dst_add_data, dst_add_data_size, dst_stat);
       return;
     }
   full_descriptor tmp{};
@@ -822,7 +845,8 @@ _gfortran_caf_transfer_between_remotes (
   tmp.dtype = res.dtype;
   set_contiguous (reinterpret_cast<gfc_descriptor_t *> (&tmp), res.rank,
                   res.lb.data (), res.ub.data (), res.dtype.elem_len);
-  remote_send (dst_rank, dst_token, opt_dst_desc, opt_dst_charlen, nullptr, 0,
-               opt_src_charlen, reinterpret_cast<gfc_descriptor_t *> (&tmp),
-               dst_access_index, dst_add_data, dst_add_data_size);
+  (void)remote_send (
+      dst_rank, dst_token, opt_dst_desc, opt_dst_charlen, nullptr, 0,
+      opt_src_charlen, reinterpret_cast<gfc_descriptor_t *> (&tmp),
+      dst_access_index, dst_add_data, dst_add_data_size, dst_stat);
 }
