@@ -4,7 +4,8 @@ A GNU Fortran coarray runtime library built on
 [GASPI](https://www.gaspi.de/) through
 [GPI-2](https://github.com/cc-hpc-itwm/GPI-2). Programs compiled with
 `gfortran -fcoarray=lib` link against `libcaf_gaspi` instead of
-OpenCoarrays or GCC's own `libcaf_shmem`.
+OpenCoarrays or GCC's own `libcaf_shmem`. It targets runs across
+nodes; on a single node, `libcaf_shmem` is the faster choice.
 
 It implements the coarray ABI of GCC 16 and later
 (`libgfortran/caf/libcaf.h`, vendored in `include/`). Older GCC
@@ -16,7 +17,8 @@ failed/stopped images. The unit tests, 79 of 82 GCC coarray tests and
 94 of 99 OpenCoarrays tests pass. Known gaps are on the gfortran side:
 whole-object coindexed copies of derived types with allocatable
 components, and `CO_BROADCAST` into unallocated components. Next is
-performance (M8); see the [project plan](docs/plan.md).
+the performance of inter-node communication (M8); see the
+[project plan](docs/plan.md).
 
 ## Requirements
 

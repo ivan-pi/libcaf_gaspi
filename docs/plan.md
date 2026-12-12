@@ -5,8 +5,11 @@ Living summary of the development plan. Decisions so far:
 - GPLv3 (or later) with the GCC Runtime Library Exception 3.1.
 - C++20 in GNU style; clang-format (GNU), clang-tidy and pre-commit.
 - CMake build; GCC >= 16 only (accessor-based coarray ABI).
-- GPI-2 >= 1.8 with the TCP device for development on one machine;
-  the libfabric `shm` provider later for performance.
+- GPI-2 >= 1.8 with the TCP device for development on one machine.
+- Scope: distributed (inter-node) communication. Parallelism inside an
+  image is the user's (e.g. OpenMP); single-node runs are better served
+  by GCC's `libcaf_shmem`. Single-node runs stay supported for
+  development and testing, but are not a performance target.
 
 ## Key design points
 
@@ -62,7 +65,7 @@ Living summary of the development plan. Decisions so far:
 | M5 | Collectives, `RANDOM_INIT` | done |
 | M6 | Teams | done |
 | M7 | Failed and stopped images | done |
-| M8 | Performance: libfabric shm, RDMA fast path, benchmarks | next |
+| M8 | Performance of inter-node communication: RDMA fast path, benchmarks | next |
 
 ## M9 (optional): introspection module
 
@@ -105,18 +108,12 @@ Not included: benchmarks (a separate driver program) and statistics
   - Launcher-driven failure detection: when an image dies by a signal,
     `cafrun` signals the survivors, which mark it failed at once instead
     of after a 1–2 s ping.
-  - Node-local shared memory: allocate the coarray heap in POSIX shared
-    memory mapped at the same address in every image on a node and
-    register it with `gaspi_segment_use`. Images on a node then access
-    each other's coarrays directly and run accessors locally (which also
-    lifts the deep-copy limitation within a node); GASPI handles
-    inter-node traffic. Most promising M8 item.
-  - With the shared heap: node-local locks, events and barriers that
-    block on process-shared condition variables or futexes instead of
-    polling.
 - Direct `gaspi_read`/`gaspi_write` for plain contiguous coarray data,
   skipping the request/reply round trip; batching; more GASPI queues.
-- libfabric `shm` build of GPI-2 for single-node runs.
+- Out of scope (single-node performance, which `libcaf_shmem` covers):
+  a node-local shared-memory heap mapped by all images of a node,
+  node-local locks, events and barriers on process-shared futexes, and a
+  libfabric `shm` build of GPI-2.
 - Benchmark the collectives (later). Vectorise the local reduction step
   (`#pragma omp simd` or auto-vectorisation with `-march`), and use
   bandwidth-optimal algorithms for large arrays: reduce-scatter plus
