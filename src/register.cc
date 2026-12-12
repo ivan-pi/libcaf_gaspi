@@ -25,6 +25,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -36,7 +37,7 @@ namespace
 
 /* Allocations that every image performs together, and so can live in
    the symmetric heap.  */
-bool
+[[nodiscard]] bool
 is_collective (caf_register_t type)
 {
   switch (type)
@@ -57,7 +58,7 @@ is_collective (caf_register_t type)
 /* Bytes needed for SIZE elements of TYPE.  Locks and events are
    counted in elements; each gets a 64-bit word so that GASPI atomics
    can operate on it.  */
-std::size_t
+[[nodiscard]] std::size_t
 bytes_for (std::size_t size, caf_register_t type)
 {
   switch (type)
@@ -86,17 +87,15 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
 {
   /* Static coarrays are registered from a constructor that runs before
      main calls _gfortran_caf_init.  */
-  if (!state.initialized)
-    _gfortran_caf_init (nullptr, nullptr);
+  start_runtime ();
 
-  token_data *tok = nullptr;
-  if (type == CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY)
-    tok = to_token (*token);
-  else
-    {
-      tok = new token_data;
-      *token = tok;
-    }
+  token_data *const tok = [&] {
+    if (type == CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY)
+      return to_token (*token);
+    auto *t = new token_data;
+    *token = t;
+    return t;
+  }();
 
   const std::size_t bytes = bytes_for (size, type);
   tok->size = bytes;
@@ -109,13 +108,21 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
         {
           report_error (1,
                         "Failed to allocate coarray: symmetric heap "
-                        "exhausted (set GFC_CAF_GASPI_HEAP_SIZE)",
+                        "exhausted (set CAF_GASPI_HEAP_SIZE)",
                         stat, errmsg, errmsg_len);
           return;
         }
       tok->offset = off;
       tok->in_heap = true;
       tok->owning = true;
+      if (current_team != &initial_team ()
+          && (type == CAF_REGTYPE_COARRAY_ALLOC
+              || type == CAF_REGTYPE_LOCK_ALLOC
+              || type == CAF_REGTYPE_EVENT_ALLOC))
+        {
+          current_team->allocated.push_back (tok);
+          tok->team = current_team;
+        }
       tok->local = heap_address (off);
       std::memset (tok->local, 0, bytes);
     }
@@ -126,8 +133,11 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
     }
   else if (type == CAF_REGTYPE_COARRAY_MAP_EXISTING)
     {
+      /* E.g. an associate name for a coarray: if the memory is part of
+         a coarray, remote images find it at the same heap offset.  */
       tok->local = GFC_DESCRIPTOR_DATA (data);
       tok->owning = false;
+      tok->in_heap = heap_contains (tok->local, &tok->offset);
     }
   else /* CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY  */
     {
@@ -156,20 +166,26 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
       return;
     }
 
-  if (tok->in_heap)
+  if (tok->in_heap && tok->owning)
     {
       /* DEALLOCATE of a coarray implies synchronisation of all images
          before the memory goes away.  */
       if (!state.finalized)
-        barrier_all ();
+        team_barrier (*current_team);
       heap_free (tok->offset);
-      tok->in_heap = false;
     }
   else if (tok->owning)
     std::free (tok->local);
 
   tok->local = nullptr;
   tok->owning = false;
+  tok->in_heap = false;
+  if (tok->team != nullptr)
+    {
+      auto &v = tok->team->allocated;
+      std::erase (v, tok);
+      tok->team = nullptr;
+    }
   if (tok->desc != nullptr)
     GFC_DESCRIPTOR_DATA (tok->desc) = nullptr;
 

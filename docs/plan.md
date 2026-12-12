@@ -15,17 +15,40 @@ Living summary of the development plan. Decisions so far:
   offset on every image. Non-collective allocations (allocatable
   components) live in ordinary memory and are reached through accessors.
 - **Remote access.** GCC 16 generates accessor functions for coindexed
-  references that must run on the image owning the data. A progress
-  thread per image serves requests (GASPI passive communication or a
-  mailbox plus notifications) and replies with `gaspi_write_notify`. An
-  RDMA fast path for contiguous data comes later.
+  references that must run on the image owning the data. Each image runs
+  a progress thread that blocks in `gaspi_passive_receive`. A request
+  header travels by passive send; the target fetches the payload with
+  `gaspi_read` from the caller's buffer segment, runs the accessor and
+  writes the reply back with `gaspi_write_notify` (see `src/am.cc`,
+  `src/rma.cc`). Requests and replies larger than the 16 MiB buffers travel in
+  parts. An RDMA fast path for contiguous data comes later.
 - **Synchronisation.** `SYNC MEMORY` waits on all queues; `SYNC ALL` adds
   `gaspi_barrier`; `SYNC IMAGES` uses pairwise notification counters.
 - **Atomics, locks, events** use 64-bit GASPI atomics on heap words.
-- **Collectives.** `gaspi_allreduce` for small numeric cases, own
-  tree-based algorithms otherwise.
-- **Teams** map to GASPI groups; **failed images** use GPI-2 fault
-  tolerance.
+- **Collectives.** A binomial-tree allreduce over `gaspi_write_notify`
+  (`src/collectives.cc`), chunked for large arrays; `CO_BROADCAST` is an
+  allreduce that keeps the source's value. `gaspi_allreduce` could
+  speed up small numeric cases later.
+- **Teams** (`src/teams.cc`) record their members' ranks; image indices,
+  barriers and collectives work over that list, so no GASPI groups are
+  needed. Coarrays allocated in a team are freed at `END TEAM`, which
+  keeps the symmetric heap consistent.
+- **Failed and stopped images** (`src/status.cc`). Each image holds a
+  status word per image, which an image sets on all others with GASPI
+  atomics when it stops or executes `FAIL IMAGE`; images that die
+  silently are found with `gaspi_proc_ping` while someone waits for
+  them. `SYNC ALL` and `SYNC TEAM` are a dissemination barrier
+  (log2 n rounds of GASPI notifications whose values carry a count and
+  the stopped/failed status found so far); `SYNC IMAGES` is pairwise.
+  Both stop waiting for such images and report `STAT_STOPPED_IMAGE` /
+  `STAT_FAILED_IMAGE`. Normal termination waits on the status table.
+  SYNC ALL costs about 15/40/120 µs on 2/4/8 images with the TCP device,
+  no more than `gaspi_barrier`. Coindexed
+  access to a stopped or failed image returns `STAT_STOPPED_IMAGE` /
+  `STAT_FAILED_IMAGE` (or terminates without `STAT=`). Collectives
+  carry a status word with every message, so a failure found anywhere
+  in the tree reaches every survivor, which all return
+  `STAT_FAILED_IMAGE`.
 
 ## Milestones
 
@@ -34,12 +57,76 @@ Living summary of the development plan. Decisions so far:
 | M0 | Build scripts, CMake, `caf`/`cafrun`, all entry points present | done |
 | M1 | init, finalize, image queries, `SYNC ALL`, `STOP`, `ERROR STOP` | done |
 | M2 | Symmetric heap, register/deregister, `SYNC MEMORY` | done (local) |
-| M3 | Accessors, active messages, get/send/transfer, `is_present` | next |
-| M4 | `SYNC IMAGES`, critical, locks, events, atomics | |
-| M5 | Collectives, `RANDOM_INIT` | |
-| M6 | Teams | |
-| M7 | Failed and stopped images | |
-| M8 | Performance: libfabric shm, RDMA fast path, benchmarks | |
+| M3 | Accessors, active messages, get/send/transfer, `is_present` | done |
+| M4 | `SYNC IMAGES`, critical, locks, events, atomics | done |
+| M5 | Collectives, `RANDOM_INIT` | done |
+| M6 | Teams | done |
+| M7 | Failed and stopped images | done |
+| M8 | Performance: libfabric shm, RDMA fast path, benchmarks | next |
+
+## M9 (optional): introspection module
+
+A small, non-portable Fortran module (`caf_gaspi_info`), built as a
+separate library on top of libcaf_gaspi, with coarray-aware wrappers for
+what GASPI/GPI-2 exposes. Not part of the coarray ABI. To come after M8.
+
+- Topology: host name of an image, images sharing this image's node and
+  this image's index among them (`gaspi_proc_local_rank`,
+  `gaspi_proc_local_num`, the machine file), NUMA socket
+  (`gaspi_numa_socket`); all in image indices of the current team.
+- Substrate: libcaf_gaspi and GPI-2 versions (`gaspi_version`), network
+  device (`gaspi_network_type`: TCP, InfiniBand, libfabric), limits
+  (segments, queues, notifications).
+- Memory: symmetric heap size, bytes in use and high-water mark.
+
+Not included: benchmarks (a separate driver program) and statistics
+(possibly later, as an OMPT/MPI_T-style tools interface).
+
+## Known limitations
+
+- Whole-object coindexed access to a derived type with allocatable
+  components (`t = s[2]`, `s[2] = t`) is not supported: the
+  compiler-generated accessors pass pointers into the other image's
+  memory, which only works where all images share one address space
+  (libcaf_shmem). Component-wise access (`s[2]%v(i)`, `s[2]%v(:)`) works.
+  Supporting it needs either compiler support (component-wise transfers,
+  as for `CO_BROADCAST`) or mapping other images' memory locally (e.g. on
+  one node through a shared-memory segment).
+- `CO_BROADCAST` of such types works only if all images already have the
+  components allocated with the source's shapes (gfortran 16 does not
+  reallocate them); otherwise an error is reported.
+
+## Performance backlog (M8)
+
+- Direct `gaspi_read`/`gaspi_write` for plain contiguous coarray data,
+  skipping the request/reply round trip; batching; more GASPI queues.
+- libfabric `shm` build of GPI-2 for single-node runs.
+- Benchmark the collectives (later). Vectorise the local reduction step
+  (`#pragma omp simd` or auto-vectorisation with `-march`), and use
+  bandwidth-optimal algorithms for large arrays: reduce-scatter plus
+  allgather (Rabenseifner) or a pipelined ring instead of the binomial
+  tree.
+- Strided packing: copy contiguous runs with one `memcpy` each. Optional
+  experiment: non-temporal loads and stores (hard to exploit in
+  practice).
+- Keep the library single-threaded apart from the progress thread, so it
+  does not compete with users' OpenMP.
+
+## Runtime options
+
+User-facing environment variables are kept to the minimum:
+`CAF_GASPI_HEAP_SIZE` and `CAF_GASPI_DEBUG` (levels: 1 set-up and errors,
+2 statistics and hang reports, 3 call tracing; only level 1 exists so
+far). The number of images comes from `cafrun -n`; `CAF_GASPI_PORT` is
+internal between `cafrun` and the library.
+
+## Launcher
+
+`cafrun -n N ./prog` starts the images itself instead of `gaspi_run`
+(which discards the output of all but the first image), forwards
+arguments, propagates the `ERROR STOP` code and reserves a free port
+range so that several jobs can run on one host (needs the GPI-2 patch in
+`patches/`).
 
 ## Testing
 

@@ -30,16 +30,23 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 #include <string>
 
 extern "C"
 {
   /* Provided by libgfortran: prints the IEEE exception summary.  */
   void _gfortran_report_exception (void) __attribute__ ((weak));
+  /* Provided by libgfortran: FLUSH; a null unit flushes all units.  */
+  void _gfortran_flush_i4 (int32_t *unit);
 }
 
 namespace caf_gaspi
 {
+
+/* Normal termination of the runtime; exits with EXIT_CODE right away
+   if images have failed.  */
+static void finalize_runtime (int exit_code);
 
 runtime_state state;
 
@@ -47,40 +54,16 @@ namespace
 {
 
 /* Default size of the symmetric heap; override with
-   GFC_CAF_GASPI_HEAP_SIZE (bytes, optional suffix k, M or G).  */
+   CAF_GASPI_HEAP_SIZE (bytes, optional suffix k, M or G).  */
 constexpr std::size_t default_heap_size = std::size_t{ 256 } << 20;
 
 /* Machine file created when the program runs without a launcher.  */
 std::string standalone_mfile;
 
-std::size_t
+[[nodiscard]] std::size_t
 heap_size_from_env ()
 {
-  const char *s = std::getenv ("GFC_CAF_GASPI_HEAP_SIZE");
-  if (s == nullptr || *s == '\0')
-    return default_heap_size;
-  char *end = nullptr;
-  unsigned long long n = std::strtoull (s, &end, 10);
-  switch (*end)
-    {
-    case 'g':
-    case 'G':
-      n <<= 10;
-      [[fallthrough]];
-    case 'm':
-    case 'M':
-      n <<= 10;
-      [[fallthrough]];
-    case 'k':
-    case 'K':
-      n <<= 10;
-      break;
-    case '\0':
-      break;
-    default:
-      fatal ("invalid GFC_CAF_GASPI_HEAP_SIZE '%s'", s);
-    }
-  return static_cast<std::size_t> (n);
+  return size_from_env ("CAF_GASPI_HEAP_SIZE", default_heap_size);
 }
 
 /* GPI-2 learns rank, number of ranks and the machine file from
@@ -133,11 +116,24 @@ report_exception ()
     _gfortran_report_exception ();
 }
 
+/* Terminate with CODE after a failure was seen.  GPI-2 1.8.0's
+   threads can double-free while the process exits normally with failed
+   peers (both in gaspi_proc_term and in exit handlers), so flush the
+   Fortran units and C streams ourselves and leave with _exit.  */
+[[noreturn]] void
+exit_after_failure (int code)
+{
+  _gfortran_flush_i4 (nullptr);
+  std::fflush (nullptr);
+  remove_standalone_mfile ();
+  _exit (code);
+}
+
 /* Normal termination: wait for all images, then exit.  */
 [[noreturn]] void
 normal_exit (int code)
 {
-  _gfortran_caf_finalize ();
+  finalize_runtime (code);
   std::exit (code);
 }
 
@@ -147,8 +143,8 @@ normal_exit (int code)
 
 using namespace caf_gaspi;
 
-extern "C" void
-_gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
+void
+caf_gaspi::start_runtime ()
 {
   if (state.initialized)
     return;
@@ -156,41 +152,127 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
   setup_standalone_environment ();
   state.under_cafrun = std::getenv ("CAF_GASPI_LAUNCHER") != nullptr;
 
+  /* GPI-2 listens on fixed ports.  With
+     patches/gpi2-1.8.0-configurable-ports.patch they are, relative to
+     base = sn_port: [base, base + 512) for the control network,
+     [base + 512, base + 768) for its allgather and, with the TCP
+     device, tcp.port + local rank.  We put the TCP ports at
+     [base + 768, base + 1024).  cafrun picks a free base per job so
+     that several jobs can run on one host at the same time.  */
+  if (const char *port = std::getenv ("CAF_GASPI_PORT"); port != nullptr)
+    {
+      const auto base
+          = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
+      gaspi_config_t config;
+      CAF_GASPI_CHECK (gaspi_config_get (&config));
+      config.sn_port = base;
+      config.dev_config.params.tcp.port = base + 768;
+      CAF_GASPI_CHECK (gaspi_config_set (config));
+    }
   CAF_GASPI_CHECK (gaspi_proc_init (GASPI_BLOCK));
   CAF_GASPI_CHECK (gaspi_proc_rank (&state.rank));
   CAF_GASPI_CHECK (gaspi_proc_num (&state.nranks));
   state.initialized = true;
 
-  heap_init (heap_size_from_env ());
-  barrier_all ();
+  if (const char *d = std::getenv ("CAF_GASPI_DEBUG"); d != nullptr)
+    state.debug = static_cast<int> (std::strtol (d, nullptr, 10));
+  const std::size_t heap = heap_size_from_env ();
+  heap_init (heap);
+  teams_init ();
+  sync_init ();
+  status_init ();
+  collectives_init ();
+  am_init ();
+  if (state.debug >= 1)
+    std::fprintf (stderr,
+                  "libcaf_gaspi: image %d of %d: heap %zu MiB, GPI-2 port "
+                  "base %s, launcher %s\n",
+                  static_cast<int> (state.rank) + 1,
+                  static_cast<int> (state.nranks), heap >> 20,
+                  std::getenv ("CAF_GASPI_PORT") != nullptr
+                      ? std::getenv ("CAF_GASPI_PORT")
+                      : "default",
+                  state.under_cafrun ? "cafrun" : "other");
+}
+
+[[nodiscard]] std::size_t
+caf_gaspi::size_from_env (const char *name, std::size_t default_size)
+{
+  const char *s = std::getenv (name);
+  if (s == nullptr || *s == '\0')
+    return default_size;
+  char *end = nullptr;
+  unsigned long long n = std::strtoull (s, &end, 10);
+  switch (*end)
+    {
+    case 'g':
+    case 'G':
+      n <<= 10;
+      [[fallthrough]];
+    case 'm':
+    case 'M':
+      n <<= 10;
+      [[fallthrough]];
+    case 'k':
+    case 'K':
+      n <<= 10;
+      break;
+    case '\0':
+      break;
+    default:
+      fatal ("invalid %s '%s'", name, s);
+    }
+  return static_cast<std::size_t> (n);
 }
 
 extern "C" void
-_gfortran_caf_finalize (void)
+_gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
+{
+  /* Static coarrays are registered, and given their initial values,
+     in constructors that run before main calls this function; they may
+     already have started the runtime.  The barrier makes sure that no
+     image accesses another before that image has initialised them.  */
+  start_runtime ();
+  if (!state.started)
+    {
+      barrier_all ();
+      std::uint64_t seed = 0;
+      if (state.rank == 0)
+        seed
+            = std::random_device{}() * 0x100000000ULL + std::random_device{}();
+      state.run_seed = sum_u64 (seed);
+      state.started = true;
+    }
+}
+
+namespace caf_gaspi
+{
+
+static void
+finalize_runtime (int exit_code)
 {
   if (!state.initialized || state.finalized)
     return;
-  barrier_all ();
+  /* Normal termination (F2023 11.5): tell the other images, then wait
+     until all of them have initiated termination or failed.  */
+  wait_all_queues ();
+  announce_stopped ();
+  wait_all_terminated ();
+  am_finalize ();
   heap_finalize ();
   state.finalized = true;
+  if (any_failed ())
+    exit_after_failure (exit_code);
   CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
 }
 
-extern "C" int
-_gfortran_caf_this_image (caf_team_t team)
-{
-  if (team != nullptr)
-    not_implemented ("this_image with a team argument");
-  return static_cast<int> (state.rank) + 1;
-}
+} // namespace caf_gaspi
 
-extern "C" int
-_gfortran_caf_num_images (caf_team_t team, int32_t *team_number)
+extern "C" void
+_gfortran_caf_finalize (void)
 {
-  if (team != nullptr || team_number != nullptr)
-    not_implemented ("num_images with a team argument");
-  return static_cast<int> (state.nranks);
+  finalize_runtime (0);
 }
 
 extern "C" void

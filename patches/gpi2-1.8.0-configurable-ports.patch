@@ -1,0 +1,41 @@
+diff --git a/src/GPI2_CONFIG.c b/src/GPI2_CONFIG.c
+index 24f7fff..2a20f1f 100644
+--- a/src/GPI2_CONFIG.c
++++ b/src/GPI2_CONFIG.c
+@@ -225,6 +225,17 @@ pgaspi_config_set (const gaspi_config_t nconf)
+
+ #endif
+
++#if GPI2_DEVICE_TCP
++  if (nconf.dev_config.params.tcp.port < 1024
++      || nconf.dev_config.params.tcp.port > 65535)
++  {
++    GASPI_DEBUG_PRINT_ERROR
++      ("Invalid value for parameter tcp port (from 1024 to 65535)");
++    return GASPI_ERR_CONFIG;
++  }
++  glb_gaspi_cfg.dev_config.params.tcp.port = nconf.dev_config.params.tcp.port;
++#endif
++
+   //GASPI specified
+   if (nconf.network != glb_gaspi_cfg.network)
+   {
+diff --git a/src/GPI2_SN.c b/src/GPI2_SN.c
+index ce5024c..4788ff4 100644
+--- a/src/GPI2_SN.c
++++ b/src/GPI2_SN.c
+@@ -1034,9 +1034,11 @@ gaspi_sn_allgather_ring (gaspi_context_t const *const gctx,
+   const int right_rank_port_offset = gctx->topology->local_ids[right_rank];
+   const int my_rank_port_offset = gctx->topology->local_ids[gctx->rank];
+
+- /* TODO: fixed port numbers */
+-  const int port_to_wait = 23333 + my_rank_port_offset;
+-  const int port_to_connect = 23333 + right_rank_port_offset;
++  /* Ports above the two ranges of the SN (sn_port + [0, 2 * MAX_PPN)),
++     so that jobs with different sn_port values do not collide.  */
++  const int allgather_port = gctx->config->sn_port + 2 * GASPI_MAX_PPN;
++  const int port_to_wait = allgather_port + my_rank_port_offset;
++  const int port_to_connect = allgather_port + right_rank_port_offset;
+
+   /* Connect in a ring */
+   /* If odd number of ranks, the last rank must connect and then accept */

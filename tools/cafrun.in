@@ -7,6 +7,8 @@
 # Unlike gaspi_run, every image keeps its stdout and stderr.  Image 1
 # reads stdin.  If an image exits with a nonzero status (e.g. ERROR
 # STOP), the other images are terminated and that status is returned.
+# An image killed by a signal counts as a failed image: the others keep
+# running, and its status is returned at the end.
 # For runs across several hosts use gaspi_run -m machinefile instead.
 
 set -u
@@ -28,7 +30,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -ge 1 ] || usage
-[ -n "$nimages" ] || nimages="${CAF_NUM_IMAGES:-1}"
+[ -n "$nimages" ] || nimages=1
 case "$nimages" in
   '' | *[!0-9]* | 0) echo "cafrun: invalid number of images '$nimages'" >&2; exit 2 ;;
 esac
@@ -48,6 +50,7 @@ for ((i = 0; i < nimages; i++)); do
   echo "$host"
 done > "$mfile"
 
+exec 3<&0
 pids=()
 cleanup ()
 {
@@ -55,18 +58,63 @@ cleanup ()
     kill -TERM "$pid" 2> /dev/null
   done
   rm -rf "$tmpdir"
+  [ -n "${port_lock:-}" ] && rm -rf "$port_lock"
 }
 trap 'cleanup; exit 130' INT TERM
 
+# GPI-2 listens on ports in [base, base + 1024) (see init.cc).  Reserve
+# a base so that several jobs can run at once on this host: a base is
+# taken by creating a lock directory (atomic), which records our PID so
+# that locks of jobs that died can be reclaimed, and it must have no
+# listening socket of another program in its range.  The bases lie
+# between GPI-2's default ports (12121 + [0, 1024)) and the kernel's
+# ephemeral port range (32768 and up), so that outgoing connections do
+# not occupy ports we want to listen on.
+port_lock=""
+if [ -z "${CAF_GASPI_PORT:-}" ]; then
+  lock_root="${XDG_RUNTIME_DIR:-/tmp}/libcaf_gaspi-ports-$(id -u)"
+  mkdir -p "$lock_root"
+  listening=$(ss -Htln 2> /dev/null | awk '{n = split($4, a, ":"); print a[n]}')
+  for _ in $(seq 200); do
+    base=$((14336 + 1024 * (RANDOM % 18)))
+    lock="$lock_root/$base"
+    if ! mkdir "$lock" 2> /dev/null; then
+      owner=$(cat "$lock/pid" 2> /dev/null)
+      if [ -n "$owner" ] && ! kill -0 "$owner" 2> /dev/null; then
+        rm -rf "$lock"
+      fi
+      continue
+    fi
+    echo $$ > "$lock/pid"
+    busy=0
+    for p in $listening; do
+      if [ "$p" -ge "$base" ] && [ "$p" -lt $((base + 1024)) ]; then
+        busy=1
+        break
+      fi
+    done
+    if [ "$busy" -eq 0 ]; then
+      port_lock="$lock"
+      break
+    fi
+    rm -rf "$lock"
+  done
+  if [ -z "$port_lock" ]; then
+    echo "cafrun: no free port range found" >&2
+    rm -rf "$tmpdir"
+    exit 1
+  fi
+  export CAF_GASPI_PORT="$base"
+fi
+export GASPI_MASTER="$host" GASPI_MFILE="$mfile" GASPI_NRANKS="$nimages"
+export CAF_GASPI_LAUNCHER=cafrun
 for ((i = 0; i < nimages; i++)); do
   if [ "$i" -eq 0 ]; then
-    stdin=/dev/stdin
+    # Image 1 inherits stdin (bash would give background jobs /dev/null).
+    GASPI_SOCKET="$i" GASPI_RANK="$i" "$prog" "$@" 0<&3 &
   else
-    stdin=/dev/null
+    GASPI_SOCKET="$i" GASPI_RANK="$i" "$prog" "$@" < /dev/null &
   fi
-  GASPI_MASTER="$host" GASPI_SOCKET="$i" GASPI_MFILE="$mfile" \
-    GASPI_RANK="$i" GASPI_NRANKS="$nimages" CAF_GASPI_LAUNCHER=cafrun \
-    "$prog" "$@" < "$stdin" &
   pids+=($!)
 done
 
@@ -85,11 +133,18 @@ while [ "$remaining" -gt 0 ]; do
   pids=("${alive[@]}")
   if [ "$rc" -ne 0 ] && [ "$status" -eq 0 ]; then
     status=$rc
-    for pid in "${pids[@]}"; do
-      kill -TERM "$pid" 2> /dev/null
-    done
+    # An image that exited with an error code (ERROR STOP, runtime
+    # error) ends the job.  An image killed by a signal is a failed
+    # image: the others may detect and survive it (F2023 failed-image
+    # semantics), so let them run on.
+    if [ "$rc" -lt 128 ]; then
+      for pid in "${pids[@]}"; do
+        kill -TERM "$pid" 2> /dev/null
+      done
+    fi
   fi
 done
 
 rm -rf "$tmpdir"
+[ -n "$port_lock" ] && rm -rf "$port_lock"
 exit "$status"
