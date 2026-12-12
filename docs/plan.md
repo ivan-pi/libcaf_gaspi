@@ -20,8 +20,8 @@ Living summary of the development plan. Decisions so far:
   header travels by passive send; the target fetches the payload with
   `gaspi_read` from the caller's buffer segment, runs the accessor and
   writes the reply back with `gaspi_write_notify` (see `src/am.cc`,
-  `src/rma.cc`). Requests are limited to 16 MiB for now; chunking and an RDMA fast path for contiguous data
-  come later.
+  `src/rma.cc`). Requests and replies larger than the 16 MiB buffers travel in
+  parts. An RDMA fast path for contiguous data comes later.
 - **Synchronisation.** `SYNC MEMORY` waits on all queues; `SYNC ALL` adds
   `gaspi_barrier`; `SYNC IMAGES` uses pairwise notification counters.
 - **Atomics, locks, events** use 64-bit GASPI atomics on heap words.
