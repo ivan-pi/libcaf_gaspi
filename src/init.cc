@@ -37,10 +37,16 @@ extern "C"
 {
   /* Provided by libgfortran: prints the IEEE exception summary.  */
   void _gfortran_report_exception (void) __attribute__ ((weak));
+  /* Provided by libgfortran: FLUSH; a null unit flushes all units.  */
+  void _gfortran_flush_i4 (int32_t *unit);
 }
 
 namespace caf_gaspi
 {
+
+/* Normal termination of the runtime; exits with EXIT_CODE right away
+   if images have failed.  */
+void finalize_runtime (int exit_code);
 
 runtime_state state;
 
@@ -110,11 +116,24 @@ report_exception ()
     _gfortran_report_exception ();
 }
 
+/* Terminate with CODE after a failure was seen.  GPI-2 1.8.0's
+   threads can double-free while the process exits normally with failed
+   peers (both in gaspi_proc_term and in exit handlers), so flush the
+   Fortran units and C streams ourselves and leave with _exit.  */
+[[noreturn]] void
+exit_after_failure (int code)
+{
+  _gfortran_flush_i4 (nullptr);
+  std::fflush (nullptr);
+  remove_standalone_mfile ();
+  _exit (code);
+}
+
 /* Normal termination: wait for all images, then exit.  */
 [[noreturn]] void
 normal_exit (int code)
 {
-  _gfortran_caf_finalize ();
+  finalize_runtime (code);
   std::exit (code);
 }
 
@@ -226,8 +245,8 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
     }
 }
 
-extern "C" void
-_gfortran_caf_finalize (void)
+void
+caf_gaspi::finalize_runtime (int exit_code)
 {
   if (!state.initialized || state.finalized)
     return;
@@ -239,12 +258,16 @@ _gfortran_caf_finalize (void)
   am_finalize ();
   heap_finalize ();
   state.finalized = true;
-  /* With failed images, GPI-2 1.8.0 may free memory twice in its
-     shutdown (seen intermittently with the TCP device); the process
-     ends right after this, so skip the shutdown then.  */
-  if (!any_failed ())
-    CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
+  if (any_failed ())
+    exit_after_failure (exit_code);
+  CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
+}
+
+extern "C" void
+_gfortran_caf_finalize (void)
+{
+  finalize_runtime (0);
 }
 
 extern "C" void

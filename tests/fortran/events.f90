@@ -8,6 +8,8 @@ program events
   me = this_image()
   n = num_images()
   payload = 0
+  ! Nobody may write payload[1] before image 1 has initialised it.
+  sync all
 
   if (me /= 1) then
     payload[1] = 1   ! benign race: every image writes the same value

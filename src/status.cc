@@ -59,7 +59,7 @@ announce (std::uint64_t code)
   status_words[state.rank] = code;
   for (gaspi_rank_t r = 0; r < state.nranks; ++r)
     {
-      if (r == state.rank || image_state (r) == CAF_STAT_FAILED_IMAGE)
+      if (r == state.rank)
         continue;
       gaspi_atomic_value_t old = 0;
       /* A short timeout: a dead image must not block us.  */
@@ -95,7 +95,20 @@ check_alive (gaspi_rank_t rank)
 {
   if (image_state (rank) == CAF_STAT_FAILED_IMAGE)
     return false;
-  if (gaspi_proc_ping (rank, 1000) != GASPI_SUCCESS)
+  /* Only repeated definite errors mean failure: a timeout, or a single
+     error, may just be a busy (oversubscribed) machine.  */
+  int errors = 0;
+  for (int attempt = 0; attempt < 3; ++attempt)
+    {
+      const gaspi_return_t ret = gaspi_proc_ping (rank, 2000);
+      if (ret == GASPI_SUCCESS || ret == GASPI_TIMEOUT
+          || image_state (rank) == CAF_STAT_FAILED_IMAGE)
+        break;
+      ++errors;
+      const timespec pause{ .tv_sec = 0, .tv_nsec = 100000000 };
+      nanosleep (&pause, nullptr);
+    }
+  if (errors == 3)
     {
       std::atomic_ref<std::uint64_t> (status_words[rank])
           .store (CAF_STAT_FAILED_IMAGE);
@@ -216,9 +229,26 @@ _gfortran_caf_fail_image (void)
   std::fputs ("IMAGE FAILED!\n", stderr);
   std::fflush (stdout);
   std::fflush (stderr);
+  /* Deliver what we already sent (e.g. barrier notifications) before
+     disappearing.  */
+  (void)gaspi_wait (main_queue, 2000);
   announce (CAF_STAT_FAILED_IMAGE);
-  /* A failed image just disappears: no shutdown handshake.  Exit status
-     0 so that cafrun keeps the other images running.  */
+  /* The image takes no further part (requests to it are refused by the
+     callers), but the process stays until every other image has
+     stopped or failed: GPI-2 1.8.0's TCP device can abort surviving
+     processes (double free) when a peer's connections vanish.  Exit
+     status 0 so that cafrun keeps the other images running.  */
+  for (;;)
+    {
+      bool others_running = false;
+      for (gaspi_rank_t r = 0; r < state.nranks; ++r)
+        others_running
+            = others_running || (r != state.rank && image_state (r) == 0);
+      if (!others_running)
+        break;
+      const timespec pause{ .tv_sec = 0, .tv_nsec = 2000000 };
+      nanosleep (&pause, nullptr);
+    }
   _exit (0);
 }
 

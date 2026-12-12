@@ -25,6 +25,8 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <GASPI_Ext.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -146,6 +148,7 @@ wait_partner (gaspi_rank_t r, std::size_t ch)
   auto &seen = counts.seen[ch][r];
   auto &consumed = counts.consumed[ch][r];
   auto last_check = std::chrono::steady_clock::now ();
+  std::chrono::steady_clock::time_point gone_since{};
   for (unsigned attempt = 0; (seen >> 2) <= consumed; ++attempt)
     {
       gaspi_notification_id_t got = 0;
@@ -159,7 +162,16 @@ wait_partner (gaspi_rank_t r, std::size_t ch)
           continue;
         }
       if (const int st = image_state (r); st != 0)
-        return st;
+        {
+          /* R may have sent this message just before it stopped or
+             failed, and its status update can overtake the message
+             (they travel separately): keep looking for a while.  */
+          const auto now = std::chrono::steady_clock::now ();
+          if (gone_since == std::chrono::steady_clock::time_point{})
+            gone_since = now;
+          else if (now - gone_since > std::chrono::milliseconds (200))
+            return st;
+        }
       const auto now = std::chrono::steady_clock::now ();
       if (now - last_check > std::chrono::seconds (1))
         {
@@ -237,15 +249,27 @@ team_sync (const team &t)
   drain_queue ();
   if (result != 0)
     {
-      /* We may only have heard of the failure from others: find the
-         image(s) concerned, so that IMAGE_STATUS and FAILED_IMAGES
-         agree with the status returned.  */
-      bool known = false;
-      for (const gaspi_rank_t r : t.members)
-        known = known || (r != state.rank && image_state (r) == result);
-      for (const gaspi_rank_t r : t.members)
-        if (!known && r != state.rank && image_state (r) == 0)
-          (void)check_alive (r);
+      /* We may only have heard of it from others: wait (bounded) until
+         we know which image, so that IMAGE_STATUS, FAILED_IMAGES and
+         STOPPED_IMAGES agree with the status returned.  The image
+         concerned is announcing it, or has died and fails a ping.  */
+      const auto deadline
+          = std::chrono::steady_clock::now () + std::chrono::seconds (10);
+      for (;;)
+        {
+          bool known = false;
+          for (const gaspi_rank_t r : t.members)
+            known = known || (r != state.rank && image_state (r) == result);
+          if (known || std::chrono::steady_clock::now () > deadline)
+            break;
+          const timespec pause{ .tv_sec = 0, .tv_nsec = 1000000 };
+          nanosleep (&pause, nullptr);
+          if (result == CAF_STAT_FAILED_IMAGE)
+            for (const gaspi_rank_t r : t.members)
+              if (r != state.rank && image_state (r) == 0
+                  && gaspi_proc_ping (r, 100) != GASPI_SUCCESS)
+                (void)check_alive (r);
+        }
     }
   std::atomic_thread_fence (std::memory_order_seq_cst);
   return result;

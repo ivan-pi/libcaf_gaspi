@@ -92,9 +92,7 @@ caf_test(sync_images)
 # libcaf_shmem 16.2 does not report STAT_LOCKED when an image locks a
 # lock it already holds, and then hangs.
 caf_test(locks_critical SHMEM_BROKEN_FROM 1)
-# libcaf_shmem 16.2: a coindexed write before EVENT POST is not always
-# visible after the matching EVENT WAIT (then it hangs on ERROR STOP).
-caf_test(events SHMEM_BROKEN_FROM 2)
+caf_test(events)
 caf_test(atomics)
 caf_test(collectives)
 # libcaf_shmem 16.2 breaks F2023 16.9.167 cases (ii) and (iv).
