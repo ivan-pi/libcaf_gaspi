@@ -46,7 +46,7 @@ namespace caf_gaspi
 
 /* Normal termination of the runtime; exits with EXIT_CODE right away
    if images have failed.  */
-void finalize_runtime (int exit_code);
+static void finalize_runtime (int exit_code);
 
 runtime_state state;
 
@@ -245,8 +245,11 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
     }
 }
 
-void
-caf_gaspi::finalize_runtime (int exit_code)
+namespace caf_gaspi
+{
+
+static void
+finalize_runtime (int exit_code)
 {
   if (!state.initialized || state.finalized)
     return;
@@ -263,6 +266,8 @@ caf_gaspi::finalize_runtime (int exit_code)
   CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
 }
+
+} // namespace caf_gaspi
 
 extern "C" void
 _gfortran_caf_finalize (void)
