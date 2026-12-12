@@ -420,6 +420,15 @@ void heap_finalize ();
 void heap_free (gaspi_offset_t offset);
 /* Size of this image's heap in bytes.  */
 [[nodiscard]] std::size_t heap_bytes ();
+/* Size of the heap, bytes allocated (including alignment) and the most
+   that have been allocated at any time (for query.cc).  */
+struct heap_usage
+{
+  std::size_t size;
+  std::size_t in_use;
+  std::size_t high_water;
+};
+[[nodiscard]] heap_usage heap_stats ();
 /* Base address of this image's heap (heap.cc).  */
 extern char *heap_base;
 [[nodiscard]] inline void *

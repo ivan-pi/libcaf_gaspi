@@ -66,6 +66,7 @@ Living summary of the development plan. Decisions so far:
 | M6 | Teams | done |
 | M7 | Failed and stopped images | done |
 | M8 | Performance of inter-node communication | in progress |
+| M9 | Introspection module `caf_gaspi_info` (optional) | done |
 
 ## PRIF (libprif_gaspi)
 
@@ -85,7 +86,10 @@ A PRIF 0.8 implementation on the same runtime; see [prif.md](prif.md).
 
 A small, non-portable Fortran module (`caf_gaspi_info`), built as a
 separate library on top of libcaf_gaspi, with coarray-aware wrappers for
-what GASPI/GPI-2 exposes. Not part of the coarray ABI. To come after M8.
+what GASPI/GPI-2 exposes. Not part of the coarray ABI. Done: `info/`,
+built by default (`-DCAF_GASPI_INFO=OFF` leaves it out); compile with
+`-I<prefix>/include/libcaf_gaspi` and link with `-lcaf_gaspi_info`.
+Test: `tests/fortran/introspection.f90`.
 
 - Topology: host name of an image, images sharing this image's node and
   this image's index among them (`gaspi_proc_local_rank`,
@@ -98,6 +102,26 @@ what GASPI/GPI-2 exposes. Not part of the coarray ABI. To come after M8.
 
 Not included: benchmarks (a separate driver program) and statistics
 (possibly later, as an OMPT/MPI_T-style tools interface).
+
+Interface (image indices of the current team):
+
+| Procedure | Returns |
+|---|---|
+| `caf_host_name([image])` | host of an image, from the GPI-2 machine file |
+| `caf_node_images()` | images on this image's host, increasing |
+| `caf_node_image_index()` | this image's index in `caf_node_images()` |
+| `caf_numa_socket()` | `gaspi_numa_socket`, -1 if images are not bound |
+| `caf_library_version()`, `caf_gpi2_version()` | e.g. `0.1.0`, `1.8.0` |
+| `caf_network()` | `TCP`, `InfiniBand`, `RoCE` or `libfabric` |
+| `caf_limits()` | `caf_limits_type`: segments, queues, queue size, notifications, transfer sizes |
+| `caf_heap_size()`, `caf_heap_in_use()`, `caf_heap_high_water()` | bytes (`int64`) |
+
+libcaf_gaspi exports the queries the module needs in
+`include/caf_gaspi_query.h` (heap usage, GASPI values, current team's
+ranks); that header is internal, not a stable interface. GPI-2 reads
+the machine file only on its first rank: where the file is not
+readable on other hosts, an image knows only its own host name, and
+other images' names are blank and count as being on other nodes.
 
 ## Known limitations
 

@@ -27,4 +27,4 @@ repos:
         entry: scripts/run-clang-tidy.sh
         language: script
         types_or: [c++]
-        files: ^src/
+        files: ^(src|info)/

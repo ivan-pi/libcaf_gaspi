@@ -41,6 +41,8 @@ option(CAF_GASPI_ENABLE_ASAN "Build with AddressSanitizer" OFF)
 option(CAF_GASPI_WERROR "Treat compiler warnings as errors" OFF)
 option(CAF_GASPI_ENABLE_LTO
   "Link-time optimisation, so small helpers inline across files" ON)
+option(CAF_GASPI_INFO
+  "Build the caf_gaspi_info introspection module (libcaf_gaspi_info)" ON)
 option(BUILD_TESTING "Build the tests" ON)
 
 find_package(Threads REQUIRED)
@@ -88,6 +90,9 @@ include(cmake/Warnings.cmake)
 add_subdirectory(src)
 if(CAF_GASPI_PRIF)
   add_subdirectory(src/prif)
+endif()
+if(CAF_GASPI_INFO AND CAF_GASPI_GFORTRAN_ABI)
+  add_subdirectory(info)
 endif()
 add_subdirectory(tools)
 
