@@ -41,8 +41,17 @@ void
 wait_all_queues ()
 {
   /* Only the application thread's queue: the progress thread completes
-     its own queue before it replies.  */
-  CAF_GASPI_CHECK (gaspi_wait (main_queue, GASPI_BLOCK));
+     its own queue before it replies.  A request to an image that died
+     completes with an error; gaspi_wait then returns early, so wait
+     again for the rest.  */
+  for (;;)
+    {
+      const gaspi_return_t ret = gaspi_wait (main_queue, GASPI_BLOCK);
+      if (ret == GASPI_SUCCESS)
+        return;
+      if (ret != GASPI_ERROR || !unreachable_peer_failed ())
+        check_gaspi (ret, "gaspi_wait (main_queue, GASPI_BLOCK)");
+    }
 }
 
 void
@@ -110,8 +119,10 @@ notify_partner (gaspi_rank_t r, std::size_t ch, int status = 0)
   const gaspi_notification_t value
       = (++counts.sent[ch][r] << 2) | status_code (status);
   /* A failing notify means the partner is gone.  */
-  if (gaspi_notify (sync_segment, r, sync_id (ch, state.rank), value,
-                    main_queue, 1000)
+  if (post_request ([&] {
+        return gaspi_notify (sync_segment, r, sync_id (ch, state.rank), value,
+                             main_queue, 1000);
+      })
       != GASPI_SUCCESS)
     (void)check_alive (r);
 }

@@ -659,6 +659,21 @@ store_result (const get_result &res, void **dst_data,
                   res.dtype.elem_len);
 }
 
+/* After a failed read with STAT=: a result the library was to allocate
+   becomes a zero-size array, so that code using its bounds does not
+   touch the (null) data.  */
+void
+define_empty_result (gfc_descriptor_t *d)
+{
+  if (d == nullptr || d->base_addr != nullptr)
+    return;
+  bounds lb{};
+  bounds ub{};
+  lb.fill (1);
+  set_contiguous (d, GFC_DESCRIPTOR_RANK (d), lb.data (), ub.data (),
+                  GFC_DESCRIPTOR_SIZE (d));
+}
+
 } // namespace
 
 [[nodiscard]] am_buffer
@@ -694,13 +709,19 @@ _gfortran_caf_get_from_remote (
   set_success (stat, nullptr, 0);
   gaspi_rank_t rank = 0;
   if (!image_to_rank (token, image_index, &rank, stat, team, team_number))
-    return;
+    {
+      define_empty_result (opt_dst_desc);
+      return;
+    }
   const get_result res
       = remote_get (rank, token, opt_src_desc, opt_src_charlen, dst_size,
                     opt_dst_charlen, opt_dst_desc, opt_dst_desc != nullptr,
                     accessor_index, add_data, add_data_size, stat);
   if (res.failed)
-    return;
+    {
+      define_empty_result (opt_dst_desc);
+      return;
+    }
   store_result (res, dst_data, opt_dst_desc, may_realloc_dst, opt_dst_charlen);
 }
 
@@ -762,6 +783,7 @@ _gfortran_caf_transfer_between_remotes (
     int *src_team_number)
 {
   set_success (src_stat, nullptr, 0);
+  set_success (dst_stat, nullptr, 0);
   gaspi_rank_t src_rank = 0;
   if (!image_to_rank (src_token, src_image_index, &src_rank, src_stat,
                       src_team, src_team_number))
@@ -774,7 +796,6 @@ _gfortran_caf_transfer_between_remotes (
   if (res.failed)
     return;
 
-  set_success (dst_stat, nullptr, 0);
   gaspi_rank_t dst_rank = 0;
   if (!image_to_rank (dst_token, dst_image_index, &dst_rank, dst_stat,
                       dst_team, dst_team_number))
