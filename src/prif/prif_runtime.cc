@@ -42,6 +42,8 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "../caf_gaspi.h"
 
+#include <GASPI_Ext.h>
+
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -149,6 +151,37 @@ transfer (bool put, gaspi_rank_t rank, gaspi_segment_id_t seg,
       done += n;
     }
   return 0;
+}
+
+/* Copy SIZE bytes between (LSEG, LOFF) on this image and (SEG, OFF) on
+   RANK without staging, in pieces of at most the largest GASPI
+   transfer.  */
+[[nodiscard]] int
+transfer_direct (bool put, gaspi_rank_t rank, gaspi_segment_id_t seg,
+                 gaspi_offset_t off, gaspi_segment_id_t lseg,
+                 gaspi_offset_t loff, std::size_t size)
+{
+  if (const int s = image_state (rank); s != 0)
+    return s;
+  static const std::size_t max_piece = [] {
+    gaspi_size_t m = 0;
+    CAF_GASPI_CHECK (gaspi_transfer_size_max (&m));
+    return static_cast<std::size_t> (m);
+  }();
+  for (std::size_t done = 0; done < size;)
+    {
+      const std::size_t n = std::min (max_piece, size - done);
+      if (put)
+        check_gaspi (gaspi_write (lseg, loff + done, rank, seg, off + done, n,
+                                  main_queue, GASPI_BLOCK),
+                     "gaspi_write");
+      else
+        check_gaspi (gaspi_read (lseg, loff + done, rank, seg, off + done, n,
+                                 main_queue, GASPI_BLOCK),
+                     "gaspi_read");
+      done += n;
+    }
+  return complete (rank);
 }
 
 } // namespace
@@ -298,6 +331,13 @@ prif_gaspi_transfer (int put, int image, std::intptr_t remote, void *buffer,
   if (!translate (rank, static_cast<std::uintptr_t> (remote), size, &seg,
                   &off))
     return -1;
+  /* A buffer in one of this image's segments (a coarray, or memory from
+     prif_allocate) needs no staging.  */
+  gaspi_segment_id_t lseg = 0;
+  gaspi_offset_t loff = 0;
+  if (translate (state.rank, reinterpret_cast<std::uintptr_t> (buffer), size,
+                 &lseg, &loff))
+    return transfer_direct (put != 0, rank, seg, off, lseg, loff, size);
   const std::lock_guard<std::mutex> lock (staging_mutex);
   return transfer (put != 0, rank, seg, off, static_cast<char *> (buffer),
                    size);
@@ -397,7 +437,47 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
     return s;
 
   const std::lock_guard<std::mutex> lock (staging_mutex);
+
+  /* A get whose elements are spread over a modest span reads the whole
+     span with one request and picks the elements out: with GPI-2's TCP
+     device every request costs several microseconds, however small.
+     Puts cannot do this, since other images may write the gaps.  */
+  const auto span = static_cast<std::size_t> (*hi - *lo) + elem;
+  if (put == 0 && span <= staging_size
+      && span <= std::max<std::size_t> (8 * elem * roffs.size (), 64 << 10))
+    {
+      check_gaspi (gaspi_read (staging_segment, 0, target, seg, base, span,
+                               main_queue, GASPI_BLOCK),
+                   "gaspi_read");
+      if (const int s = complete (target); s != 0)
+        return s;
+      for (std::size_t k = 0; k < roffs.size (); ++k)
+        std::memcpy (lbase + loffs[k], staging + (roffs[k] - *lo), elem);
+      return 0;
+    }
+
   const std::size_t per_chunk = std::max<std::size_t> (staging_size / elem, 1);
+  /* Largest list transfer, at most the queue's depth.  */
+  static const std::size_t list_max = [] {
+    gaspi_number_t m = 0;
+    CAF_GASPI_CHECK (gaspi_rw_list_elem_max (&m));
+    gaspi_number_t q = 0;
+    CAF_GASPI_CHECK (gaspi_queue_size_max (&q));
+    return static_cast<std::size_t> (
+        std::max<gaspi_number_t> (1, std::min (m, q / 2)));
+  }();
+  struct run
+  {
+    gaspi_offset_t local;  /* In the staging segment.  */
+    gaspi_offset_t remote; /* In SEG on TARGET.  */
+    std::size_t bytes;
+  };
+  std::vector<run> runs;
+  std::vector<gaspi_segment_id_t> lsegs;
+  std::vector<gaspi_segment_id_t> rsegs;
+  std::vector<gaspi_offset_t> list_loffs;
+  std::vector<gaspi_offset_t> list_roffs;
+  std::vector<gaspi_size_t> sizes;
   if (elem > staging_size)
     fatal ("strided access: element of %zu bytes larger than the staging "
            "buffer",
@@ -408,7 +488,9 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
       if (put != 0)
         for (std::size_t k = first; k < last; ++k)
           std::memcpy (staging + ((k - first) * elem), lbase + loffs[k], elem);
-      /* One transfer per run of elements adjacent on the remote side.  */
+      /* One list element per run of elements adjacent on the remote
+         side, posted as list transfers.  */
+      runs.clear ();
       for (std::size_t k = first; k < last;)
         {
           std::size_t j = k + 1;
@@ -416,21 +498,41 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
                  && roffs[j]
                         == roffs[j - 1] + static_cast<std::ptrdiff_t> (elem))
             ++j;
-          const gaspi_offset_t roff
-              = base + static_cast<gaspi_offset_t> (roffs[k] - *lo);
-          const gaspi_offset_t soff = (k - first) * elem;
-          const std::size_t bytes = (j - k) * elem;
+          runs.push_back (
+              { (k - first) * elem,
+                base + static_cast<gaspi_offset_t> (roffs[k] - *lo),
+                (j - k) * elem });
+          k = j;
+        }
+      for (std::size_t r = 0; r < runs.size (); r += list_max)
+        {
+          const std::size_t m = std::min (list_max, runs.size () - r);
+          lsegs.assign (m, staging_segment);
+          rsegs.assign (m, seg);
+          list_loffs.resize (m);
+          list_roffs.resize (m);
+          sizes.resize (m);
+          for (std::size_t i = 0; i < m; ++i)
+            {
+              list_loffs[i] = runs[r + i].local;
+              list_roffs[i] = runs[r + i].remote;
+              sizes[i] = runs[r + i].bytes;
+            }
+          const auto num = static_cast<gaspi_number_t> (m);
           if (put != 0)
-            check_gaspi (gaspi_write (staging_segment, soff, target, seg, roff,
-                                      bytes, main_queue, GASPI_BLOCK),
-                         "gaspi_write");
+            check_gaspi (
+                gaspi_write_list (num, lsegs.data (), list_loffs.data (),
+                                  target, rsegs.data (), list_roffs.data (),
+                                  sizes.data (), main_queue, GASPI_BLOCK),
+                "gaspi_write_list");
           else
-            check_gaspi (gaspi_read (staging_segment, soff, target, seg, roff,
-                                     bytes, main_queue, GASPI_BLOCK),
-                         "gaspi_read");
+            check_gaspi (
+                gaspi_read_list (num, lsegs.data (), list_loffs.data (),
+                                 target, rsegs.data (), list_roffs.data (),
+                                 sizes.data (), main_queue, GASPI_BLOCK),
+                "gaspi_read_list");
           if (const int s = drain_if_full (target); s != 0)
             return s;
-          k = j;
         }
       if (const int s = complete (target); s != 0)
         return s;
@@ -663,4 +765,43 @@ prif_gaspi_team_size (int number)
 {
   const struct team *t = select_team (nullptr, &number);
   return t != nullptr ? t->size () : -1;
+}
+
+/* CO_REDUCE.  */
+
+using prif_op_wrapper = void (*) (void *arg1, void *arg2_and_out,
+                                  std::size_t count, void *cdata);
+
+/* Reduce the COUNT contiguous ELEM-byte elements at DATA over the
+   current team with the PRIF operation wrapper OP, which the reduction
+   tree calls once per chunk of elements.  Returns 1 if this image must
+   take the result (RESULT_IMAGE is 0 or this image), 0 if not or on an
+   error, which is reported through STAT and ERRMSG as for any
+   collective.  */
+extern "C" int
+prif_gaspi_co_reduce_buffer (void *data, std::size_t count, std::size_t elem,
+                             prif_op_wrapper op, void *cdata, int result_image,
+                             int *stat, char *errmsg, std::size_t errmsg_len)
+{
+  if (result_image < 0 || result_image > current_team->size ())
+    {
+      report_error (1, "CO_REDUCE: invalid RESULT_IMAGE", stat, errmsg,
+                    errmsg_len);
+      return 0;
+    }
+  const combiner combine
+      = [op, cdata] (char *dst, const char *src, std::size_t m) {
+          /* The result goes to ARG2_AND_OUT; ARG1 is only read.  */
+          op (const_cast<char *> (src), dst, m, cdata);
+        };
+  const int st
+      = allreduce_current (static_cast<char *> (data), count, elem, combine);
+  if (st != 0)
+    {
+      report_error (st, "collective subroutine: failed image in the team",
+                    stat, errmsg, errmsg_len);
+      return 0;
+    }
+  set_success (stat, errmsg, errmsg_len);
+  return result_image == 0 || result_image == current_team->index + 1 ? 1 : 0;
 }

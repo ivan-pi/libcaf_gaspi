@@ -38,6 +38,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -555,6 +556,15 @@ private:
 
 /* Collectives (collectives.cc).  */
 void collectives_init ();
+/* Combine COUNT elements: DST = op (DST, SRC).  */
+using combiner
+    = std::function<void (char *dst, const char *src, std::size_t count)>;
+/* Allreduce of DATA (COUNT elements of ELEM bytes) in place over the
+   current team, COMBINE called once per chunk.  Returns 0, or
+   CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE.  */
+[[nodiscard]] int allreduce_current (char *data, std::size_t count,
+                                     std::size_t elem,
+                                     const combiner &combine);
 /* Sum of VALUE over all images; every image must call it.  */
 [[nodiscard]] std::uint64_t sum_u64 (std::uint64_t value);
 /* Element-wise sum of VALUES over T, in place.  Returns 0,
