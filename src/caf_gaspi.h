@@ -31,9 +31,12 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <sched.h>
 #include <time.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <vector>
@@ -50,11 +53,27 @@ extern "C"
 namespace caf_gaspi
 {
 
-/* Segment that holds the symmetric heap of every image.  */
-constexpr gaspi_segment_id_t heap_segment = 0;
-/* Segment 1 is used by am.cc.  Segment for SYNC IMAGES notifications;
-   notification id = rank of the notifying image.  */
-constexpr gaspi_segment_id_t sync_segment = 2;
+/* The GASPI segments of every image.  */
+constexpr gaspi_segment_id_t heap_segment = 0;   /* Symmetric heap.  */
+constexpr gaspi_segment_id_t am_segment = 1;     /* Requests (am.cc).  */
+constexpr gaspi_segment_id_t sync_segment = 2;   /* Notifications only.  */
+constexpr gaspi_segment_id_t coll_segment = 3;   /* Collectives.  */
+constexpr gaspi_segment_id_t status_segment = 4; /* Image status words.  */
+
+/* Create segment ID of BYTES bytes on all images and return its local
+   address.  */
+[[nodiscard]] char *create_segment (gaspi_segment_id_t id, std::size_t bytes,
+                                    gaspi_alloc_t policy);
+
+/* N rounded up to a multiple of A.  */
+[[nodiscard]] constexpr std::size_t
+align_up (std::size_t n, std::size_t a)
+{
+  return (n + a - 1) / a * a;
+}
+
+/* Alignment of the data in requests and replies (am.cc, rma.cc).  */
+constexpr std::size_t payload_alignment = 16;
 
 /* Per-process runtime state.  */
 struct runtime_state
@@ -75,6 +94,13 @@ struct runtime_state
 
 extern runtime_state state;
 
+/* Image index of this image in the initial team.  */
+[[nodiscard]] inline int
+initial_image_index ()
+{
+  return static_cast<int> (state.rank) + 1;
+}
+
 /* Set up GASPI, the heap and the progress thread, without
    synchronising (init.cc).  */
 void start_runtime ();
@@ -87,7 +113,6 @@ void start_runtime ();
 struct token_data
 {
   void *local = nullptr;     /* Local address of the data.  */
-  std::size_t size = 0;      /* Size in bytes.  */
   gaspi_offset_t offset = 0; /* Offset in heap_segment, if in_heap.  */
   bool in_heap = false;      /* Lives in the symmetric heap.  */
   bool owning = false;       /* Memory is owned by the token.  */
@@ -144,14 +169,11 @@ for_each_element (const gfc_descriptor_t *d, F f)
   const auto r = static_cast<std::size_t> (rank);
   for (std::size_t i = 0; i < r; ++i)
     {
-      extent[i] = d->dim[i]._ubound + 1 - d->dim[i].lower_bound;
+      extent[i] = GFC_DESCRIPTOR_EXTENT (d, i);
       stride[i] = d->dim[i]._stride * span;
-      if (extent[i] <= 0)
-        return;
     }
-  std::size_t n = 1;
-  for (std::size_t i = 0; i < r; ++i)
-    n *= static_cast<std::size_t> (extent[i]);
+  /* Zero if any extent is not positive.  */
+  const std::size_t n = count_elements (d);
   for (std::size_t k = 0; k < n; ++k)
     {
       /* Element K's position, from its linear index.  Carrying a
@@ -168,6 +190,52 @@ for_each_element (const gfc_descriptor_t *d, F f)
         }
       f (base + off);
     }
+}
+
+/* Copy the elements of D, in array element order, to OUT, STRIDE bytes
+   apart (0: one after the other).  */
+inline void
+pack (const gfc_descriptor_t *d, char *out, std::size_t stride = 0)
+{
+  const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
+  const std::size_t step = stride != 0 ? stride : elem;
+  for_each_element (d, [&] (const char *p) {
+    std::memcpy (out, p, elem);
+    out += step;
+  });
+}
+
+/* The inverse of pack: copy from IN to the elements of D.  */
+inline void
+unpack (const gfc_descriptor_t *d, const char *in, std::size_t stride = 0)
+{
+  const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
+  const std::size_t step = stride != 0 ? stride : elem;
+  for_each_element (d, [&] (char *p) {
+    std::memcpy (p, in, elem);
+    in += step;
+  });
+}
+
+/* Make D describe a contiguous array of ELEM-byte elements with the
+   given bounds.  */
+inline void
+set_contiguous (gfc_descriptor_t *d, int rank, const index_type *lb,
+                const index_type *ub, std::size_t elem)
+{
+  index_type stride = 1;
+  index_type offset = 0;
+  for (int i = 0; i < rank; ++i)
+    {
+      d->dim[i].lower_bound = lb[i];
+      d->dim[i]._ubound = ub[i];
+      d->dim[i]._stride = stride;
+      offset -= lb[i] * stride;
+      stride *= std::max<index_type> (ub[i] - lb[i] + 1, 0);
+    }
+  d->offset = static_cast<std::size_t> (offset);
+  d->span = static_cast<index_type> (elem);
+  d->dtype.rank = static_cast<signed char> (rank);
 }
 
 /* Teams (teams.cc).  A team lists its images' GASPI ranks in image
@@ -187,7 +255,7 @@ struct team
   /* Coarrays allocated while this team was current.  */
   std::vector<token_data *> allocated;
 
-  int
+  [[nodiscard]] int
   size () const
   {
     return static_cast<int> (members.size ());
@@ -210,27 +278,40 @@ team_rank (const team &t, int image_index, gaspi_rank_t *rank)
    null), or the current team; null if there is no such team.  */
 [[nodiscard]] const team *select_team (const caf_team_t *team_var,
                                        const int *team_number);
-/* Synchronise the images of T.  */
-void team_barrier (const team &t);
+
+/* Synchronisation (sync.cc).  */
+void sync_init ();
+/* Complete the requests posted by the application thread.  */
+void wait_all_queues ();
+/* Barrier over all images, for start-up.  */
+void barrier_all ();
 /* Barrier over the images of T (dissemination, log2 n rounds).
    Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
 [[nodiscard]] int team_sync (const team &t);
-/* Report the result of pairwise_sync through STAT/ERRMSG.  */
+/* The same, for implicit synchronisation without a STAT=.  */
+inline void
+team_barrier (const team &t)
+{
+  (void)team_sync (t);
+}
+/* Synchronise with PARTNERS (SYNC IMAGES: pairwise, notification
+   based).  Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
+[[nodiscard]] int pairwise_sync (const std::vector<gaspi_rank_t> &partners);
+/* Report the result of team_sync or pairwise_sync through
+   STAT/ERRMSG.  */
 void finish_sync (int result, const char *what, int *stat, char *errmsg,
                   size_t errmsg_len);
-/* Synchronise with PARTNERS (pairwise, notification based).  Returns 0,
-   CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  CHANNEL separates
-   SYNC IMAGES (0) from SYNC ALL / SYNC TEAM (1).  */
-[[nodiscard]] int pairwise_sync (const std::vector<gaspi_rank_t> &partners,
-                                 int channel);
 
 /* Error handling (error.cc).  */
 [[noreturn]] void fatal (const char *fmt, ...)
     __attribute__ ((format (printf, 1, 2)));
-[[noreturn]] void not_implemented (const char *what);
 void check_gaspi (gaspi_return_t ret, const char *what);
 void report_error (int code, const char *msg, int *stat, char *errmsg,
                    std::size_t errmsg_len);
+/* The same with a printf-style message.  */
+void report_errorf (int code, int *stat, char *errmsg, std::size_t errmsg_len,
+                    const char *fmt, ...)
+    __attribute__ ((format (printf, 5, 6)));
 void set_success (int *stat, char *errmsg, std::size_t errmsg_len);
 [[noreturn]] void terminate_all (int exit_code);
 
@@ -249,6 +330,24 @@ heap_address (gaspi_offset_t offset)
 }
 /* If P points into the heap, store its offset and return true.  */
 [[nodiscard]] bool heap_contains (const void *p, gaspi_offset_t *offset);
+/* The data of TOKEN, which must live in the symmetric heap; WHAT names
+   the object in the error message otherwise.  */
+[[nodiscard]] inline const token_data &
+heap_token (caf_token_t token, const char *what)
+{
+  const token_data *t = to_token (token);
+  if (t == nullptr || !t->in_heap)
+    fatal ("%s outside the symmetric heap", what);
+  return *t;
+}
+/* GASPI atomics on the 64-bit word at OFF in the heap of RANK; both
+   return the previous value.  */
+[[nodiscard]] gaspi_atomic_value_t heap_fetch_add (gaspi_offset_t off,
+                                                   gaspi_rank_t rank,
+                                                   gaspi_atomic_value_t add);
+[[nodiscard]] gaspi_atomic_value_t
+heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
+                   gaspi_atomic_value_t expect, gaspi_atomic_value_t desired);
 
 /* Compiler-generated accessors (accessor.cc).  */
 using accessor_t
@@ -272,15 +371,14 @@ using am_buffer = std::vector<char>;
 void am_init ();
 void am_finalize ();
 /* Send PAYLOAD to RANK, run the handler for KIND there, return the
-   reply.  */
-/* If the target image has stopped or failed: with STATUS, set it to
+   reply.  The handler may overwrite PAYLOAD when RANK is this image.
+   If the target image has stopped or failed: with STATUS, set it to
    CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE and return an empty
    reply; without, terminate with an error.  */
 [[nodiscard]] am_buffer am_call (gaspi_rank_t rank, am_kind kind,
-                                 const am_buffer &payload,
-                                 int *status = nullptr);
+                                 am_buffer &payload, int *status = nullptr);
 /* Handler for one request, defined in rma.cc.  PAYLOAD is writable and
-   16-byte aligned.  */
+   aligned to payload_alignment.  */
 [[nodiscard]] am_buffer am_handle (am_kind kind, int caller_image,
                                    char *payload, std::size_t size);
 
@@ -289,10 +387,27 @@ constexpr gaspi_queue_id_t main_queue = 0;
 /* Queue used by the progress thread.  */
 constexpr gaspi_queue_id_t progress_queue = 1;
 
-/* Call OP (a GASPI call taking a timeout) until it completes.  GPI-2
-   busy-polls in blocking calls; images waiting in a barrier would then
-   take the CPU from the images doing work whenever there are more
-   threads than cores.  Poll briefly, then yield, then sleep.  */
+/* Back off in a polling loop: nothing for the first SPIN attempts, then
+   yield, and from attempt YIELD on sleep for 20 us.  GPI-2 busy-polls in
+   blocking calls; images waiting in a barrier would then take the CPU
+   from the images doing work whenever there are more threads than
+   cores.  */
+inline void
+backoff (unsigned attempt, unsigned spin = 64, unsigned yield = 2048)
+{
+  if (attempt < spin)
+    return;
+  if (attempt < yield)
+    sched_yield ();
+  else
+    {
+      const timespec pause{ .tv_sec = 0, .tv_nsec = 20000 };
+      nanosleep (&pause, nullptr);
+    }
+}
+
+/* Call OP (a GASPI call taking a timeout) until it completes, polling
+   with backoff.  */
 template <typename Op>
 gaspi_return_t
 wait_with_backoff (Op op)
@@ -302,15 +417,7 @@ wait_with_backoff (Op op)
       const gaspi_return_t ret = op (GASPI_TEST);
       if (ret != GASPI_TIMEOUT)
         return ret;
-      if (i < 64)
-        continue;
-      if (i < 1024)
-        sched_yield ();
-      else
-        {
-          const timespec pause{ .tv_sec = 0, .tv_nsec = 20000 };
-          nanosleep (&pause, nullptr);
-        }
+      backoff (i, 64, 1024);
     }
 }
 
@@ -325,22 +432,37 @@ void status_init ();
 void announce_stopped ();
 void wait_all_terminated ();
 
-/* Synchronisation helpers (sync.cc).  */
-void sync_init ();
+/* For loops that wait for RANK: pings it at most once a second.  */
+class liveness_probe
+{
+public:
+  explicit liveness_probe (gaspi_rank_t rank) : rank_ (rank) {}
+
+  /* False once RANK is found to have failed.  */
+  [[nodiscard]] bool
+  alive ()
+  {
+    const auto now = std::chrono::steady_clock::now ();
+    if (now - last_check_ <= std::chrono::seconds (1))
+      return true;
+    last_check_ = now;
+    return check_alive (rank_);
+  }
+
+private:
+  gaspi_rank_t rank_;
+  std::chrono::steady_clock::time_point last_check_
+      = std::chrono::steady_clock::now ();
+};
 
 /* Collectives (collectives.cc).  */
 void collectives_init ();
 /* Sum of VALUE over all images; every image must call it.  */
 [[nodiscard]] std::uint64_t sum_u64 (std::uint64_t value);
-/* Barrier and element-wise sum over the images of team T.  */
-/* Returns 0, CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
-[[nodiscard]] int team_allreduce_barrier (const team &t);
-/* Element-wise sum of VALUES over T, in place.  Returns 0 or
-   CAF_STAT_FAILED_IMAGE.  */
+/* Element-wise sum of VALUES over T, in place.  Returns 0,
+   CAF_STAT_STOPPED_IMAGE or CAF_STAT_FAILED_IMAGE.  */
 [[nodiscard]] int team_sum_i64 (const team &t,
                                 std::vector<std::int64_t> &values);
-void wait_all_queues ();
-void barrier_all ();
 
 } // namespace caf_gaspi
 
