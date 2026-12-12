@@ -2,14 +2,16 @@
 # Build Caffeine's PRIF test suite against our prif module.
 #
 # Usage: build-caffeine-tests.sh [-c FC] [-C CC] [-o OUT_DIR] [-s SRC_DIR]
+#                                [-p PRIF_BUILD_DIR]
 #
 # The suite (github.com/BerkeleyLab/caffeine, test/) talks to the runtime
 # only through "use prif" and PRIF's bind(C) procedures, so it builds
 # against any PRIF implementation.  The script clones Caffeine, julienne
 # and assert at pinned versions into SRC_DIR (default OUT_DIR/src), then
 # compiles them with FC (default gfortran) together with src/prif/*.F90,
-# and links OUT_DIR/caffeine_tests.  Running it needs the real
-# implementation; with the stub every run stops in prif_init.
+# and links OUT_DIR/caffeine_tests.  With -p, it uses the prif module and
+# libprif_gaspi of that CMake build (CAF_GASPI_PRIF=ON, same compiler)
+# instead; run the result with cafrun.
 #
 # Caffeine is BSD-3-Clause-LBNL; it is fetched, never vendored.
 
@@ -20,17 +22,19 @@ fc=gfortran
 cc=""
 out_dir="$PWD/caffeine-tests"
 src_dir=""
+prif_build=""
 
 caffeine_rev=4b04d1903041feaee06bc7147ea5e8ab7d5d5ccd  # PRIF 0.8
 julienne_tag=4.1.2
 assert_tag=3.2.0
 
-while getopts "c:C:o:s:" opt; do
+while getopts "c:C:o:s:p:" opt; do
   case "$opt" in
     c) fc="$OPTARG" ;;
     C) cc="$OPTARG" ;;
     o) out_dir="$OPTARG" ;;
     s) src_dir="$OPTARG" ;;
+    p) prif_build=$(cd "$OPTARG" && pwd) ;;
     *) exit 2 ;;
   esac
 done
@@ -72,9 +76,18 @@ case "$("$fc" --version 2>&1 | head -1)" in
   *GNU*) flags+=(-ffree-line-length-none) ;;
 esac
 
-files=("$root"/src/prif/prif.F90 "$root"/src/prif/prif_*_s.F90
-       "$a/src/assert_m.F90" "$j/src/julienne_m.F90" "$j"/src/julienne/*.F90
+files=("$a/src/assert_m.F90" "$j/src/julienne_m.F90" "$j"/src/julienne/*.F90
        "$c/src/caffeine/unit_test_parameters_m.F90")
+libs=()
+if [ -n "$prif_build" ]; then
+  flags+=(-I"$prif_build/src/prif/mod")
+  libs=(-L"$prif_build/lib" -lprif_gaspi -Wl,-rpath,"$prif_build/lib")
+else
+  # The Fortran parts of src/prif only, without the runtime: links,
+  # but every run stops in prif_init.
+  files=("$root"/src/prif/prif.F90 "$root"/src/prif/prif_stub_s.F90
+         "$root"/src/prif/prif_common_s.F90 "${files[@]}")
+fi
 for f in "$c"/test/*.F90; do
   case "$(basename "$f")" in
     test-utils.F90 | test-uses-alloc.F90) ;;  # included, not compiled
@@ -108,5 +121,5 @@ if [ ${#todo[@]} -ne 0 ]; then
 fi
 
 "$cc" -c "$c/test/prif_support_test.c" -o prif_support_test.o
-"$fc" ./*.o -o caffeine_tests
+"$fc" ./*.o "${libs[@]+"${libs[@]}"}" -o caffeine_tests
 echo "built $out_dir/caffeine_tests"
