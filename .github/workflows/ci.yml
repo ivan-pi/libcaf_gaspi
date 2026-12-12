@@ -44,10 +44,10 @@ jobs:
       - name: Build GPI-2
         if: steps.gpi2-cache.outputs.cache-hit != 'true'
         run: |
-          # GPI-2 1.8.0 relies on implicit declarations, which are errors
-          # in GCC's default C23 mode.
-          CC=gcc-16 FC=gfortran-16 CFLAGS="-O2 -std=gnu17" PREFIX=$GPI2_ROOT \
-            JOBS=4 scripts/build-gpi2.sh $GPI2_VERSION
+          # GPI-2 1.8.0 uses implicitly declared functions, which GCC >= 14
+          # rejects; build it with the system GCC 13 (it is a C library).
+          CC=gcc FC=gfortran-16 PREFIX=$GPI2_ROOT JOBS=4 \
+            scripts/build-gpi2.sh $GPI2_VERSION
 
       - name: Configure (warnings are errors)
         run: |
@@ -91,7 +91,8 @@ jobs:
       - name: Build GPI-2
         run: |
           CC=$HOME/opt/gcc-trunk/bin/gcc FC=$HOME/opt/gcc-trunk/bin/gfortran \
-            CFLAGS="-O2 -std=gnu17" PREFIX=$GPI2_ROOT JOBS=4 \
+            CFLAGS="-O2 -Wno-error=implicit-function-declaration" \
+            PREFIX=$GPI2_ROOT JOBS=4 \
             scripts/build-gpi2.sh $GPI2_VERSION
 
       - name: Build and test against GCC master

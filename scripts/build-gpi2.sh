@@ -2,8 +2,8 @@
 # Build and install GPI-2 with the TCP (Ethernet) device for development
 # on a single machine.
 # Usage: scripts/build-gpi2.sh [version]   (default v1.8.0)
-# With GCC >= 15 pass CFLAGS="-O2 -std=gnu17": GPI-2 1.8.0 uses
-# implicit declarations, which are errors in C23.
+# GPI-2 1.8.0 uses implicitly declared functions, which GCC >= 14
+# rejects: use an older CC, or CFLAGS=-Wno-error=implicit-function-declaration.
 # Environment: SRC_DIR (default ~/src), PREFIX (default ~/opt/gpi2-<ver>-tcp),
 #              JOBS (default 8).
 set -euo pipefail
