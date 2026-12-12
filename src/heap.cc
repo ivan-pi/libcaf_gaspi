@@ -48,26 +48,46 @@ std::map<gaspi_offset_t, std::size_t> free_blocks;
 /* Allocated blocks, offset -> size.  */
 std::map<gaspi_offset_t, std::size_t> used_blocks;
 
-[[nodiscard]] std::size_t
-align_up (std::size_t n)
-{
-  return (n + heap_alignment - 1) & ~(heap_alignment - 1);
-}
-
 } // namespace
 
 char *heap_base = nullptr;
 
+[[nodiscard]] char *
+create_segment (gaspi_segment_id_t id, std::size_t bytes, gaspi_alloc_t policy)
+{
+  CAF_GASPI_CHECK (
+      gaspi_segment_create (id, bytes, GASPI_GROUP_ALL, GASPI_BLOCK, policy));
+  gaspi_pointer_t ptr = nullptr;
+  CAF_GASPI_CHECK (gaspi_segment_ptr (id, &ptr));
+  return static_cast<char *> (ptr);
+}
+
+[[nodiscard]] gaspi_atomic_value_t
+heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
+                gaspi_atomic_value_t add)
+{
+  gaspi_atomic_value_t old = 0;
+  CAF_GASPI_CHECK (gaspi_atomic_fetch_add (heap_segment, off, rank, add, &old,
+                                           GASPI_BLOCK));
+  return old;
+}
+
+[[nodiscard]] gaspi_atomic_value_t
+heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
+                   gaspi_atomic_value_t expect, gaspi_atomic_value_t desired)
+{
+  gaspi_atomic_value_t old = 0;
+  CAF_GASPI_CHECK (gaspi_atomic_compare_swap (heap_segment, off, rank, expect,
+                                              desired, &old, GASPI_BLOCK));
+  return old;
+}
+
 void
 heap_init (std::size_t bytes)
 {
-  heap_size = align_up (bytes);
-  CAF_GASPI_CHECK (gaspi_segment_create (heap_segment, heap_size,
-                                         GASPI_GROUP_ALL, GASPI_BLOCK,
-                                         GASPI_MEM_UNINITIALIZED));
-  gaspi_pointer_t ptr = nullptr;
-  CAF_GASPI_CHECK (gaspi_segment_ptr (heap_segment, &ptr));
-  heap_base = static_cast<char *> (ptr);
+  heap_size = align_up (bytes, heap_alignment);
+  heap_base
+      = create_segment (heap_segment, heap_size, GASPI_MEM_UNINITIALIZED);
   free_blocks.clear ();
   used_blocks.clear ();
   free_blocks.emplace (0, heap_size);
@@ -84,7 +104,7 @@ heap_finalize ()
 [[nodiscard]] bool
 heap_alloc (std::size_t bytes, gaspi_offset_t *offset)
 {
-  const std::size_t need = align_up (bytes == 0 ? 1 : bytes);
+  const std::size_t need = align_up (bytes == 0 ? 1 : bytes, heap_alignment);
   /* First fit.  */
   for (auto it = free_blocks.begin (); it != free_blocks.end (); ++it)
     {
