@@ -29,7 +29,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <random>
 #include <string>
 
@@ -44,10 +43,6 @@ extern "C"
 namespace caf_gaspi
 {
 
-/* Normal termination of the runtime; exits with EXIT_CODE right away
-   if images have failed.  */
-static void finalize_runtime (int exit_code);
-
 runtime_state state;
 
 namespace
@@ -59,12 +54,6 @@ constexpr std::size_t default_heap_size = std::size_t{ 256 } << 20;
 
 /* Machine file created when the program runs without a launcher.  */
 std::string standalone_mfile;
-
-[[nodiscard]] std::size_t
-heap_size_from_env ()
-{
-  return size_from_env ("CAF_GASPI_HEAP_SIZE", default_heap_size);
-}
 
 /* GPI-2 learns rank, number of ranks and the machine file from
    environment variables that its launcher sets.  When the program is
@@ -129,12 +118,55 @@ exit_after_failure (int code)
   _exit (code);
 }
 
+/* Normal termination of the runtime; exits with EXIT_CODE right away
+   if images have failed.  */
+void
+finalize_runtime (int exit_code)
+{
+  if (!state.initialized || state.finalized)
+    return;
+  /* Normal termination (F2023 11.5): tell the other images, then wait
+     until all of them have initiated termination or failed.  */
+  wait_all_queues ();
+  announce_stopped ();
+  wait_all_terminated ();
+  am_finalize ();
+  heap_finalize ();
+  state.finalized = true;
+  if (any_failed ())
+    exit_after_failure (exit_code);
+  CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
+  remove_standalone_mfile ();
+}
+
 /* Normal termination: wait for all images, then exit.  */
 [[noreturn]] void
 normal_exit (int code)
 {
   finalize_runtime (code);
   std::exit (code);
+}
+
+/* Unless QUIET, print the IEEE exception summary and the stop code as
+   libgfortran does: PREFIX and CODE, or the LEN characters at STRING.  */
+void
+announce_stop (bool quiet, const char *prefix, int code)
+{
+  if (quiet)
+    return;
+  report_exception ();
+  std::fprintf (stderr, "%s %d\n", prefix, code);
+}
+
+void
+announce_stop (bool quiet, const char *prefix, const char *string, size_t len)
+{
+  if (quiet)
+    return;
+  report_exception ();
+  std::fprintf (stderr, "%s ", prefix);
+  std::fwrite (string, 1, len, stderr);
+  std::fputc ('\n', stderr);
 }
 
 } // namespace
@@ -159,7 +191,8 @@ caf_gaspi::start_runtime ()
      device, tcp.port + local rank.  We put the TCP ports at
      [base + 768, base + 1024).  cafrun picks a free base per job so
      that several jobs can run on one host at the same time.  */
-  if (const char *port = std::getenv ("CAF_GASPI_PORT"); port != nullptr)
+  const char *const port = std::getenv ("CAF_GASPI_PORT");
+  if (port != nullptr)
     {
       const auto base
           = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
@@ -176,7 +209,8 @@ caf_gaspi::start_runtime ()
 
   if (const char *d = std::getenv ("CAF_GASPI_DEBUG"); d != nullptr)
     state.debug = static_cast<int> (std::strtol (d, nullptr, 10));
-  const std::size_t heap = heap_size_from_env ();
+  const std::size_t heap
+      = size_from_env ("CAF_GASPI_HEAP_SIZE", default_heap_size);
   heap_init (heap);
   teams_init ();
   sync_init ();
@@ -187,11 +221,8 @@ caf_gaspi::start_runtime ()
     std::fprintf (stderr,
                   "libcaf_gaspi: image %d of %d: heap %zu MiB, GPI-2 port "
                   "base %s, launcher %s\n",
-                  static_cast<int> (state.rank) + 1,
-                  static_cast<int> (state.nranks), heap >> 20,
-                  std::getenv ("CAF_GASPI_PORT") != nullptr
-                      ? std::getenv ("CAF_GASPI_PORT")
-                      : "default",
+                  initial_image_index (), static_cast<int> (state.nranks),
+                  heap >> 20, port != nullptr ? port : "default",
                   state.under_cafrun ? "cafrun" : "other");
 }
 
@@ -245,30 +276,6 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
     }
 }
 
-namespace caf_gaspi
-{
-
-static void
-finalize_runtime (int exit_code)
-{
-  if (!state.initialized || state.finalized)
-    return;
-  /* Normal termination (F2023 11.5): tell the other images, then wait
-     until all of them have initiated termination or failed.  */
-  wait_all_queues ();
-  announce_stopped ();
-  wait_all_terminated ();
-  am_finalize ();
-  heap_finalize ();
-  state.finalized = true;
-  if (any_failed ())
-    exit_after_failure (exit_code);
-  CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
-  remove_standalone_mfile ();
-}
-
-} // namespace caf_gaspi
-
 extern "C" void
 _gfortran_caf_finalize (void)
 {
@@ -278,47 +285,27 @@ _gfortran_caf_finalize (void)
 extern "C" void
 _gfortran_caf_stop_numeric (int code, bool quiet)
 {
-  if (!quiet)
-    {
-      report_exception ();
-      std::fprintf (stderr, "STOP %d\n", code);
-    }
+  announce_stop (quiet, "STOP", code);
   normal_exit (code);
 }
 
 extern "C" void
 _gfortran_caf_stop_str (const char *string, size_t len, bool quiet)
 {
-  if (!quiet)
-    {
-      report_exception ();
-      std::fputs ("STOP ", stderr);
-      std::fwrite (string, 1, len, stderr);
-      std::fputc ('\n', stderr);
-    }
+  announce_stop (quiet, "STOP", string, len);
   normal_exit (0);
 }
 
 extern "C" void
 _gfortran_caf_error_stop (int code, bool quiet)
 {
-  if (!quiet)
-    {
-      report_exception ();
-      std::fprintf (stderr, "ERROR STOP %d\n", code);
-    }
+  announce_stop (quiet, "ERROR STOP", code);
   terminate_all (code);
 }
 
 extern "C" void
 _gfortran_caf_error_stop_str (const char *string, size_t len, bool quiet)
 {
-  if (!quiet)
-    {
-      report_exception ();
-      std::fputs ("ERROR STOP ", stderr);
-      std::fwrite (string, 1, len, stderr);
-      std::fputc ('\n', stderr);
-    }
+  announce_stop (quiet, "ERROR STOP", string, len);
   terminate_all (1);
 }

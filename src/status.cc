@@ -40,7 +40,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <unistd.h>
 
 namespace caf_gaspi
@@ -49,7 +48,6 @@ namespace caf_gaspi
 namespace
 {
 
-constexpr gaspi_segment_id_t status_segment = 4;
 std::uint64_t *status_words = nullptr;
 
 void
@@ -73,12 +71,9 @@ announce (std::uint64_t code)
 void
 status_init ()
 {
-  CAF_GASPI_CHECK (gaspi_segment_create (
-      status_segment, state.nranks * sizeof (std::uint64_t), GASPI_GROUP_ALL,
-      GASPI_BLOCK, GASPI_MEM_INITIALIZED));
-  gaspi_pointer_t p = nullptr;
-  CAF_GASPI_CHECK (gaspi_segment_ptr (status_segment, &p));
-  status_words = static_cast<std::uint64_t *> (p);
+  status_words = reinterpret_cast<std::uint64_t *> (
+      create_segment (status_segment, state.nranks * sizeof (std::uint64_t),
+                      GASPI_MEM_INITIALIZED));
 }
 
 int
@@ -141,17 +136,12 @@ wait_all_terminated ()
     {
       if (r == state.rank)
         continue;
-      auto last_ping = std::chrono::steady_clock::now ();
+      liveness_probe probe (r);
       while (image_state (r) == 0)
         {
           const timespec t{ .tv_sec = 0, .tv_nsec = 200000 };
           nanosleep (&t, nullptr);
-          const auto now = std::chrono::steady_clock::now ();
-          if (now - last_ping > std::chrono::seconds (1))
-            {
-              last_ping = now;
-              (void)check_alive (r);
-            }
+          (void)probe.alive ();
         }
     }
 }
@@ -211,14 +201,11 @@ images_with (gfc_descriptor_t *array, const caf_team_t *team, const int *kind,
     }
   array->dtype.type = BT_INTEGER;
   array->dtype.elem_len = static_cast<size_t> (k);
-  array->dtype.rank = 1;
-  array->span = k;
-  array->offset = 0;
   /* gfortran treats the result as zero-based: it computes the upper
      bound of the assigned array as ubound + 1.  */
-  array->dim[0]._stride = 1;
-  array->dim[0].lower_bound = 0;
-  array->dim[0]._ubound = static_cast<index_type> (found.size ()) - 1;
+  const index_type lb = 0;
+  const index_type ub = static_cast<index_type> (found.size ()) - 1;
+  set_contiguous (array, 1, &lb, &ub, static_cast<std::size_t> (k));
 }
 
 } // namespace

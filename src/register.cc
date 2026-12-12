@@ -25,7 +25,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -98,7 +97,6 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
   }();
 
   const std::size_t bytes = bytes_for (size, type);
-  tok->size = bytes;
   tok->desc = GFC_DESCRIPTOR_RANK (data) > 0 ? data : nullptr;
 
   if (is_collective (type))
