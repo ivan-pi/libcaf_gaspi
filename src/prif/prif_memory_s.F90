@@ -28,11 +28,26 @@
 ! Teams are not supported yet: the current team is the initial team.
 
 submodule (prif:prif_common_s) prif_memory_s
-  use, intrinsic :: iso_c_binding, only: c_associated, c_f_procpointer, &
-      c_funloc, c_null_funptr
+  use, intrinsic :: iso_c_binding, only: c_f_procpointer, c_funloc, &
+      c_null_funptr
   implicit none
 
   interface
+    function c_initial_index(team, has_number, number, index) &
+        result(initial) bind(C, name='prif_gaspi_initial_index')
+      import :: c_int, c_ptr
+      type(c_ptr), value :: team
+      integer(c_int), value :: has_number, number, index
+      integer(c_int) :: initial
+    end function c_initial_index
+
+    function c_team_size(number) result(n) &
+        bind(C, name='prif_gaspi_team_size')
+      import :: c_int
+      integer(c_int), value :: number
+      integer(c_int) :: n
+    end function c_team_size
+
     function c_heap_alloc(size, offset) result(p) &
         bind(C, name='prif_gaspi_heap_alloc')
       import :: c_int64_t, c_ptr, c_size_t
@@ -63,25 +78,37 @@ submodule (prif:prif_common_s) prif_memory_s
 
 contains
 
-  ! Cobounds for a coarray of corank SIZE(LCO) over N images; UCO may
-  ! omit the last upper cobound (the '*').
-  subroutine set_cobounds(d, lco, uco, n)
+  ! Cobounds for a coarray of corank SIZE(LCO); UCO may omit the last
+  ! upper cobound (the '*').
+  subroutine set_cobounds(d, lco, uco)
     type(descriptor), intent(inout) :: d
     integer(c_int64_t), intent(in) :: lco(:), uco(:)
-    integer(c_int), intent(in) :: n
-    integer(c_int64_t) :: span
     integer :: k
     k = size(lco)
     d%lco = lco
     allocate (d%uco(k))
-    if (size(uco) == k) then
-      d%uco = uco
-    else
+    d%star = size(uco) < k
+    if (d%star) then
       d%uco(1:k-1) = uco
-      span = product(uco - lco(1:k-1) + 1)
-      d%uco(k) = lco(k) + (n + span - 1) / span - 1
+      d%uco(k) = lco(k)
+    else
+      d%uco = uco
     end if
   end subroutine set_cobounds
+
+  ! The upper cobounds of D for a team of N images.
+  function ucobounds(d, n) result(uco)
+    type(descriptor), intent(in) :: d
+    integer(c_int), intent(in) :: n
+    integer(c_int64_t), allocatable :: uco(:)
+    integer(c_int64_t) :: span
+    integer :: k
+    uco = d%uco
+    if (.not. d%star) return
+    k = size(uco)
+    span = product(uco(1:k-1) - d%lco(1:k-1) + 1)
+    uco(k) = d%lco(k) + (n + span - 1) / span - 1
+  end function ucobounds
 
   ! Image index in the current team of cosubscripts SUB, or 0.
   function index_of(d, sub, n) result(image)
@@ -90,19 +117,27 @@ contains
     integer(c_int), intent(in) :: n
     integer(c_int) :: image
     integer(c_int64_t) :: k, mult
+    integer(c_int64_t), allocatable :: uco(:)
     integer :: i
     image = 0
     if (size(sub) /= size(d%lco)) return
-    if (any(sub < d%lco) .or. any(sub > d%uco)) return
+    uco = ucobounds(d, n)
+    if (any(sub < d%lco) .or. any(sub > uco)) return
     k = 0
     mult = 1
     do i = 1, size(sub)
       k = k + (sub(i) - d%lco(i)) * mult
-      mult = mult * (d%uco(i) - d%lco(i) + 1)
+      mult = mult * (uco(i) - d%lco(i) + 1)
     end do
     if (k + 1 > n) return
     image = int(k + 1, c_int)
   end function index_of
+
+  function current_ucobounds(d) result(uco)
+    type(descriptor), intent(in) :: d
+    integer(c_int64_t), allocatable :: uco(:)
+    uco = ucobounds(d, num_images_now())
+  end function current_ucobounds
 
   function num_images_now() result(n)
     integer(c_int) :: n
@@ -156,7 +191,10 @@ contains
         a%final_proc = transfer(c_funloc(final_proc), 0_c_intptr_t)
     allocate (d)
     d%alloc => a
-    call set_cobounds(d, lcobounds, ucobounds, num_images_now())
+    a%owner => d
+    a%team = caf_get_team(c_null_ptr)
+    call link_allocation(a)
+    call set_cobounds(d, lcobounds, ucobounds)
     coarray_handle%info = c_loc(d)
     allocated_memory = p
     if (present(stat)) stat = 0
@@ -219,6 +257,7 @@ contains
     do i = 1, size(coarray_handles)
       d => desc(coarray_handles(i))
       call c_heap_free(d%alloc%heap_offset)
+      call unlink_allocation(d%alloc)
       deallocate (d%alloc)
       deallocate (d)
     end do
@@ -260,7 +299,7 @@ contains
     d%alloc => src%alloc
     d%data_offset = src%data_offset + data_pointer_offset
     d%alias = .true.
-    call set_cobounds(d, alias_lcobounds, alias_ucobounds, num_images_now())
+    call set_cobounds(d, alias_lcobounds, alias_ucobounds)
     alias_handle%info = c_loc(d)
   end subroutine prif_alias_create
 
@@ -282,9 +321,8 @@ contains
     type(descriptor), pointer :: d
     integer(c_int64_t) :: k, ext
     integer :: i
-    if (present(team)) call unimplemented('prif_this_image with TEAM')
     d => desc(coarray_handle)
-    k = caf_this_image(c_null_ptr) - 1
+    k = caf_this_image(core_of(team)) - 1
     do i = 1, size(d%lco)
       ext = d%uco(i) - d%lco(i) + 1
       if (i == size(d%lco)) then
@@ -327,10 +365,11 @@ contains
     integer(c_int), intent(out), optional :: stat
     type(descriptor), pointer :: d
     d => desc(coarray_handle)
-    initial_team_index = index_of(d, sub, num_images_now())
+    initial_team_index = c_initial_index(c_null_ptr, 0_c_int, 0_c_int, &
+        index_of(d, sub, num_images_now()))
     if (present(stat)) then
       stat = 0
-      if (prif_stat(caf_image_status(initial_team_index, c_null_ptr)) &
+      if (status_in(initial_team_index, initial_core()) &
           == PRIF_STAT_FAILED_IMAGE) stat = PRIF_STAT_FAILED_IMAGE
     end if
   end subroutine prif_initial_team_index
@@ -357,7 +396,7 @@ contains
     integer(c_int64_t), intent(out) :: ucobounds(:)
     type(descriptor), pointer :: d
     d => desc(coarray_handle)
-    ucobounds = d%uco
+    ucobounds = current_ucobounds(d)
   end subroutine prif_ucobound_no_dim
 
   module subroutine prif_ucobound_with_dim(coarray_handle, dim, ucobound)
@@ -365,8 +404,10 @@ contains
     integer(c_int), intent(in) :: dim
     integer(c_int64_t), intent(out) :: ucobound
     type(descriptor), pointer :: d
+    integer(c_int64_t), allocatable :: uco(:)
     d => desc(coarray_handle)
-    ucobound = d%uco(dim)
+    uco = current_ucobounds(d)
+    ucobound = uco(dim)
   end subroutine prif_ucobound_with_dim
 
   module subroutine prif_coshape(coarray_handle, sizes)
@@ -374,7 +415,7 @@ contains
     integer(c_size_t), intent(out) :: sizes(:)
     type(descriptor), pointer :: d
     d => desc(coarray_handle)
-    sizes = int(d%uco - d%lco + 1, c_size_t)
+    sizes = int(current_ucobounds(d) - d%lco + 1, c_size_t)
   end subroutine prif_coshape
 
   module subroutine prif_local_data_pointer(coarray_handle, local_data) &
@@ -474,5 +515,71 @@ contains
         current_image_buffer, size_in_bytes), 'prif_put_indirect', stat, &
         errmsg, errmsg_alloc)
   end subroutine prif_put_indirect
+
+  ! TEAM= and TEAM_NUMBER= variants of the coarray queries.
+
+  module subroutine prif_image_index_with_team(coarray_handle, sub, team, &
+      image_index)
+    type(prif_coarray_handle), intent(in) :: coarray_handle
+    integer(c_int64_t), intent(in) :: sub(:)
+    type(prif_team_type), intent(in) :: team
+    integer(c_int), intent(out) :: image_index
+    type(descriptor), pointer :: d
+    d => desc(coarray_handle)
+    image_index = index_of(d, sub, caf_num_images(core_of(team), c_null_ptr))
+  end subroutine prif_image_index_with_team
+
+  module subroutine prif_image_index_with_team_number(coarray_handle, sub, &
+      team_number, image_index)
+    type(prif_coarray_handle), intent(in) :: coarray_handle
+    integer(c_int64_t), intent(in) :: sub(:)
+    integer(c_int64_t), intent(in) :: team_number
+    integer(c_int), intent(out) :: image_index
+    type(descriptor), pointer :: d
+    integer(c_int) :: n
+    d => desc(coarray_handle)
+    n = c_team_size(int(team_number, c_int))
+    image_index = 0
+    if (n > 0) image_index = index_of(d, sub, n)
+  end subroutine prif_image_index_with_team_number
+
+  module subroutine prif_initial_team_index_with_team(coarray_handle, sub, &
+      team, initial_team_index, stat)
+    type(prif_coarray_handle), intent(in) :: coarray_handle
+    integer(c_int64_t), intent(in) :: sub(:)
+    type(prif_team_type), intent(in) :: team
+    integer(c_int), intent(out) :: initial_team_index
+    integer(c_int), intent(out), optional :: stat
+    type(descriptor), pointer :: d
+    d => desc(coarray_handle)
+    initial_team_index = c_initial_index(core_of(team), 0_c_int, 0_c_int, &
+        index_of(d, sub, caf_num_images(core_of(team), c_null_ptr)))
+    call failed_stat(initial_team_index, stat)
+  end subroutine prif_initial_team_index_with_team
+
+  module subroutine prif_initial_team_index_with_team_number(coarray_handle, &
+      sub, team_number, initial_team_index, stat)
+    type(prif_coarray_handle), intent(in) :: coarray_handle
+    integer(c_int64_t), intent(in) :: sub(:)
+    integer(c_int64_t), intent(in) :: team_number
+    integer(c_int), intent(out) :: initial_team_index
+    integer(c_int), intent(out), optional :: stat
+    type(descriptor), pointer :: d
+    d => desc(coarray_handle)
+    initial_team_index = c_initial_index(c_null_ptr, 1_c_int, &
+        int(team_number, c_int), &
+        index_of(d, sub, c_team_size(int(team_number, c_int))))
+    call failed_stat(initial_team_index, stat)
+  end subroutine prif_initial_team_index_with_team_number
+
+  ! STAT= of prif_initial_team_index*: whether the image has failed.
+  subroutine failed_stat(initial_team_index, stat)
+    integer(c_int), intent(in) :: initial_team_index
+    integer(c_int), intent(out), optional :: stat
+    if (.not. present(stat)) return
+    stat = 0
+    if (status_in(initial_team_index, initial_core()) &
+        == PRIF_STAT_FAILED_IMAGE) stat = PRIF_STAT_FAILED_IMAGE
+  end subroutine failed_stat
 
 end submodule prif_memory_s

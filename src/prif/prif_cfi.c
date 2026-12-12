@@ -166,3 +166,73 @@ prif_gaspi_co_op (int op, CFI_cdesc_t *a, int result_image, int *stat,
     }
   return 0;
 }
+
+/* CO_REDUCE.  The runtime's reduction combines elements of a character
+   type with a user operation of the form
+     op (result, len, x, y, len_x, len_y)
+   with RESULT == X, so a character descriptor carries elements of any
+   size.  The trampoline calls the PRIF operation wrapper on one pair,
+   keeping the result in X (ARG2_AND_OUT).  */
+
+typedef void (*prif_op_wrapper) (void *arg1, void *arg2_and_out,
+                                 size_t count, void *cdata);
+
+void _gfortran_caf_co_reduce (void *, void *(*) (void *, void *), int, int,
+                              int *, char *, int, size_t);
+
+static _Thread_local prif_op_wrapper current_op;
+static _Thread_local void *current_cdata;
+
+static void
+reduce_trampoline (char *result, size_t len, char *x, const char *y,
+                   size_t len_x, size_t len_y)
+{
+  (void)result;
+  (void)len;
+  (void)len_x;
+  (void)len_y;
+  current_op ((void *)y, x, 1, current_cdata);
+}
+
+static void
+co_reduce (gfc_full_t *d, prif_op_wrapper op, void *cdata, int result_image,
+           int *stat, char *errmsg, size_t errmsg_len)
+{
+  current_op = op;
+  current_cdata = cdata;
+  _gfortran_caf_co_reduce (
+      d, (void *(*) (void *, void *))(void (*) (void))reduce_trampoline, 0,
+      result_image, stat, errmsg, (int)d->dtype.elem_len, errmsg_len);
+  current_op = NULL;
+  current_cdata = NULL;
+}
+
+void
+prif_gaspi_co_reduce (CFI_cdesc_t *a, prif_op_wrapper op, void *cdata,
+                      int result_image, int *stat, char *errmsg,
+                      size_t errmsg_len)
+{
+  gfc_full_t d;
+  to_gfc (a, BT_CHARACTER, &d);
+  co_reduce (&d, op, cdata, result_image, stat, errmsg, errmsg_len);
+}
+
+void
+prif_gaspi_co_reduce_bytes (void *p, size_t elem, size_t count,
+                            prif_op_wrapper op, void *cdata,
+                            int result_image, int *stat, char *errmsg,
+                            size_t errmsg_len)
+{
+  gfc_full_t d;
+  memset (&d, 0, sizeof d);
+  d.base_addr = p;
+  d.dtype.elem_len = elem;
+  d.dtype.rank = 1;
+  d.dtype.type = BT_CHARACTER;
+  d.span = (index_type)elem;
+  d.dim[0]._stride = 1;
+  d.dim[0].lower_bound = 1;
+  d.dim[0]._ubound = (index_type)count;
+  d.offset = (size_t)-1;
+  co_reduce (&d, op, cdata, result_image, stat, errmsg, errmsg_len);
+}

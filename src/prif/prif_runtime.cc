@@ -629,3 +629,34 @@ prif_gaspi_unlock (int image, std::intptr_t remote)
     return 0;
   return old == 0 ? lock_not_locked : lock_held_by_other;
 }
+
+/* Teams.  */
+
+/* Initial-team image index of image INDEX of a team: TEAM (a
+   caf_team_t), else the team numbered NUMBER if HAS_NUMBER (the initial
+   team or a sibling), else the current team.  0 if there is no such
+   image.  */
+extern "C" int
+prif_gaspi_initial_index (void *team, int has_number, int number, int index)
+{
+  const struct team *t = nullptr;
+  if (team != nullptr)
+    t = static_cast<const struct team *> (team);
+  else if (has_number != 0)
+    t = select_team (nullptr, &number);
+  else
+    t = current_team;
+  gaspi_rank_t rank = 0;
+  if (t == nullptr || !team_rank (*t, index, &rank))
+    return 0;
+  return static_cast<int> (rank) + 1;
+}
+
+/* Number of images of the team numbered NUMBER (the initial team or a
+   sibling of the current team), or -1 if there is none.  */
+extern "C" int
+prif_gaspi_team_size (int number)
+{
+  const struct team *t = select_team (nullptr, &number);
+  return t != nullptr ? t->size () : -1;
+}

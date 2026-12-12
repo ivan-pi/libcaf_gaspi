@@ -1,17 +1,17 @@
 #!/bin/bash
 # Build Caffeine's PRIF test suite against our prif module.
 #
-# Usage: build-caffeine-tests.sh [-c FC] [-C CC] [-o OUT_DIR] [-s SRC_DIR]
-#                                [-p PRIF_BUILD_DIR]
+# Usage: build-caffeine-tests.sh -p PRIF_BUILD_DIR [-c FC] [-C CC]
+#                                [-o OUT_DIR] [-s SRC_DIR]
 #
 # The suite (github.com/BerkeleyLab/caffeine, test/) talks to the runtime
 # only through "use prif" and PRIF's bind(C) procedures, so it builds
 # against any PRIF implementation.  The script clones Caffeine, julienne
-# and assert at pinned versions into SRC_DIR (default OUT_DIR/src), then
-# compiles them with FC (default gfortran) together with src/prif/*.F90,
-# and links OUT_DIR/caffeine_tests.  With -p, it uses the prif module and
-# libprif_gaspi of that CMake build (CAF_GASPI_PRIF=ON, same compiler)
-# instead; run the result with cafrun.
+# and assert at pinned versions into SRC_DIR (default OUT_DIR/src),
+# compiles them with FC (default gfortran) against the prif module of
+# the CMake build PRIF_BUILD_DIR (CAF_GASPI_PRIF=ON, same compiler), and
+# links OUT_DIR/caffeine_tests with its libprif_gaspi.  Run it with
+# cafrun; --contains <text> selects tests.
 #
 # Caffeine is BSD-3-Clause-LBNL; it is fetched, never vendored.
 
@@ -83,10 +83,8 @@ if [ -n "$prif_build" ]; then
   flags+=(-I"$prif_build/src/prif/mod")
   libs=(-L"$prif_build/lib" -lprif_gaspi -Wl,-rpath,"$prif_build/lib")
 else
-  # The Fortran parts of src/prif only, without the runtime: links,
-  # but every run stops in prif_init.
-  files=("$root"/src/prif/prif.F90 "$root"/src/prif/prif_stub_s.F90
-         "$root"/src/prif/prif_common_s.F90 "${files[@]}")
+  echo "build-caffeine-tests.sh: -p PRIF_BUILD_DIR is required" >&2
+  exit 2
 fi
 for f in "$c"/test/*.F90; do
   case "$(basename "$f")" in
