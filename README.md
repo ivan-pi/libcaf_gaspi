@@ -18,8 +18,7 @@ characters, derived types with allocatable components), `SYNC IMAGES`,
 subroutines, `RANDOM_INIT`, teams and failed/stopped images
 (`FAIL IMAGE`, `IMAGE_STATUS`, `FAILED_IMAGES`, `STOPPED_IMAGES`,
 `STAT_FAILED_IMAGE` and `STAT_STOPPED_IMAGE` from image control
-statements) work. Collectives and coindexed accesses involving a failed
-image are not failure-tolerant yet. See the [project plan](docs/plan.md) for the milestones.
+statements, coindexed accesses and collectives) work. See the [project plan](docs/plan.md) for the milestones.
 
 ## Requirements
 
