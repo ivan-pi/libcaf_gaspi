@@ -70,10 +70,18 @@ locate (caf_token_t token, size_t offset, int image_index, int kind)
   return l;
 }
 
+/* Thrown when the image holding an atomic variable has failed.  */
+struct image_failed
+{
+};
+
 [[nodiscard]] gaspi_atomic_value_t
 read_word (const lane &l)
 {
-  return heap_fetch_add (l.word, l.rank, 0);
+  const auto word = heap_fetch_add (l.word, l.rank, 0);
+  if (!word)
+    throw image_failed{};
+  return *word;
 }
 
 [[nodiscard]] std::uint32_t
@@ -100,11 +108,12 @@ update (const lane &l, F f)
     {
       const std::uint32_t old = get_lane (l, word);
       const gaspi_atomic_value_t desired = set_lane (l, word, f (old));
-      const gaspi_atomic_value_t seen
-          = heap_compare_swap (l.word, l.rank, word, desired);
-      if (seen == word)
+      const auto seen = heap_compare_swap (l.word, l.rank, word, desired);
+      if (!seen)
+        throw image_failed{};
+      if (*seen == word)
         return old;
-      word = seen;
+      word = *seen;
     }
 }
 
@@ -122,6 +131,26 @@ store32 (void *p, std::uint32_t v)
   std::memcpy (p, &v, sizeof v);
 }
 
+/* Run the atomic subroutine BODY; an image that has failed gives
+   STAT_FAILED_IMAGE (F2023 16.5).  */
+template <typename Body>
+void
+atomic_subroutine (int *stat, Body body)
+{
+  try
+    {
+      body ();
+      set_success (stat, nullptr, 0);
+    }
+  catch (const image_failed &)
+    {
+      report_error (CAF_STAT_FAILED_IMAGE,
+                    "atomic subroutine: the image holding the atomic "
+                    "variable has failed",
+                    stat, nullptr, 0);
+    }
+}
+
 } // namespace
 
 } // namespace caf_gaspi
@@ -135,8 +164,8 @@ _gfortran_caf_atomic_define (caf_token_t token, size_t offset, int image_index,
   const lane l = locate (token, offset, image_index, kind);
   const std::uint32_t v = load32 (value);
   std::atomic_thread_fence (std::memory_order_seq_cst);
-  (void)update (l, [v] (std::uint32_t) { return v; });
-  set_success (stat, nullptr, 0);
+  atomic_subroutine (
+      stat, [&] { (void)update (l, [v] (std::uint32_t) { return v; }); });
 }
 
 extern "C" void
@@ -144,9 +173,9 @@ _gfortran_caf_atomic_ref (caf_token_t token, size_t offset, int image_index,
                           void *value, int *stat, int /*type*/, int kind)
 {
   const lane l = locate (token, offset, image_index, kind);
-  store32 (value, get_lane (l, read_word (l)));
+  atomic_subroutine (stat,
+                     [&] { store32 (value, get_lane (l, read_word (l))); });
   std::atomic_thread_fence (std::memory_order_seq_cst);
-  set_success (stat, nullptr, 0);
 }
 
 extern "C" void
@@ -157,10 +186,11 @@ _gfortran_caf_atomic_cas (caf_token_t token, size_t offset, int image_index,
   const lane l = locate (token, offset, image_index, kind);
   const std::uint32_t cmp = load32 (compare);
   const std::uint32_t nv = load32 (new_val);
-  const std::uint32_t prev
-      = update (l, [cmp, nv] (std::uint32_t o) { return o == cmp ? nv : o; });
-  store32 (old, prev);
-  set_success (stat, nullptr, 0);
+  atomic_subroutine (stat, [&] {
+    store32 (old, update (l, [cmp, nv] (std::uint32_t o) {
+               return o == cmp ? nv : o;
+             }));
+  });
 }
 
 extern "C" void
@@ -178,25 +208,26 @@ _gfortran_caf_atomic_op (int op, caf_token_t token, size_t offset,
   };
   const lane l = locate (token, offset, image_index, kind);
   const std::uint32_t v = load32 (value);
-  std::uint32_t prev = 0;
-  switch (op)
-    {
-    case atomic_add:
-      prev = update (l, [v] (std::uint32_t o) { return o + v; });
-      break;
-    case atomic_and:
-      prev = update (l, [v] (std::uint32_t o) { return o & v; });
-      break;
-    case atomic_or:
-      prev = update (l, [v] (std::uint32_t o) { return o | v; });
-      break;
-    case atomic_xor:
-      prev = update (l, [v] (std::uint32_t o) { return o ^ v; });
-      break;
-    default:
-      fatal ("unknown atomic operation %d", op);
-    }
-  if (old != nullptr)
-    store32 (old, prev);
-  set_success (stat, nullptr, 0);
+  atomic_subroutine (stat, [&] {
+    std::uint32_t prev = 0;
+    switch (op)
+      {
+      case atomic_add:
+        prev = update (l, [v] (std::uint32_t o) { return o + v; });
+        break;
+      case atomic_and:
+        prev = update (l, [v] (std::uint32_t o) { return o & v; });
+        break;
+      case atomic_or:
+        prev = update (l, [v] (std::uint32_t o) { return o | v; });
+        break;
+      case atomic_xor:
+        prev = update (l, [v] (std::uint32_t o) { return o ^ v; });
+        break;
+      default:
+        fatal ("unknown atomic operation %d", op);
+      }
+    if (old != nullptr)
+      store32 (old, prev);
+  });
 }
