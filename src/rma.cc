@@ -194,6 +194,24 @@ get_desc (reader &r, full_descriptor *d, void *base)
     d->dim[i] = r.get<descriptor_dimension> ();
 }
 
+/* The header of an array by value (see put_array); returns the byte
+   count of its elements.  */
+std::size_t
+put_array_header (writer &w, const gfc_descriptor_t *d)
+{
+  const int rank = GFC_DESCRIPTOR_RANK (d);
+  w.put (d->dtype);
+  for (int i = 0; i < rank; ++i)
+    {
+      w.put (d->dim[i].lower_bound);
+      w.put (d->dim[i]._ubound);
+    }
+  const std::size_t bytes = count_elements (d) * GFC_DESCRIPTOR_SIZE (d);
+  w.put (static_cast<std::uint64_t> (bytes));
+  w.align ();
+  return bytes;
+}
+
 /* An array by value: dtype, bounds, byte count and, aligned, its
    elements in array element order.  */
 void
@@ -350,21 +368,23 @@ struct get_result
   dtype_type dtype{};
   bounds lb{};
   bounds ub{};
-  am_buffer reply; /* Owns the data.  */
+  am_buffer reply;                /* Owns the data, unless EXTERNAL is set.  */
+  const char *external = nullptr; /* The reply still in place.  */
   std::size_t data_offset = 0;
   std::size_t size = 0;
   bool failed = false; /* Target stopped or failed; STAT= is set.  */
+  bool used = false;   /* Passed to the USE function of remote_get.  */
 
   [[nodiscard]] const char *
   data () const
   {
-    return reply.data () + data_offset;
+    return (external != nullptr ? external : reply.data ()) + data_offset;
   }
 };
 
 /* --- Handlers, run on the image that owns the data.  --- */
 
-[[nodiscard]] am_buffer
+[[nodiscard]] am_reply
 handle_get (int caller_image, char *payload, std::size_t size)
 {
   reader r (payload, size);
@@ -400,7 +420,20 @@ handle_get (int caller_image, char *payload, std::size_t size)
       getter (c.add_data, &caller_image, &dst, &free_buffer, src_ptr,
               &cb_token, 0, dst_charlen_p, src_charlen_p);
       w.put (static_cast<std::uint64_t> (dst_charlen));
-      put_array (w, as_desc (&dst));
+      const gfc_descriptor_t *d = as_desc (&dst);
+      if (is_contiguous (d))
+        {
+          /* Send the getter's result as it is, without packing it.  */
+          am_reply reply;
+          const std::size_t bytes = put_array_header (w, d);
+          reply.head = std::move (w.buffer ());
+          reply.tail = static_cast<const char *> (dst.base_addr);
+          reply.tail_size = bytes;
+          if (free_buffer != 0)
+            reply.owned.reset (static_cast<char *> (dst.base_addr));
+          return reply;
+        }
+      put_array (w, d);
       if (free_buffer != 0)
         std::free (dst.base_addr);
     }
@@ -503,14 +536,33 @@ handle_is_present (int caller_image, char *payload, std::size_t size)
 
 /* --- Client side.  --- */
 
-/* Run a getter on RANK and return the serialised result.  */
+/* Read the result header of REPLY (LENGTH bytes at BASE) into RES.  */
+void
+parse_result (get_result &res, const char *base, std::size_t length,
+              bool want_array)
+{
+  reader r (const_cast<char *> (base), length);
+  res.charlen = r.get<std::uint64_t> ();
+  res.dtype = r.get<dtype_type> ();
+  res.rank = want_array ? res.dtype.rank : 0;
+  get_bounds (r, res.rank, res.lb, res.ub);
+  res.size = r.get<std::uint64_t> ();
+  r.align ();
+  res.data_offset = static_cast<std::size_t> (r.take (res.size) - base);
+}
+
+/* Run a getter on RANK and return the serialised result.  With USE, a
+   result that arrives in one part is passed to it while still in the
+   communication buffer (saving a copy), and the returned result has
+   USED set.  */
 [[nodiscard]] get_result
 remote_get (gaspi_rank_t rank, caf_token_t token,
             const gfc_descriptor_t *opt_src_desc,
             const size_t *opt_src_charlen, size_t dst_size,
             const size_t *opt_dst_charlen, const gfc_descriptor_t *dst_desc,
             bool want_array, int accessor, void *add_data,
-            size_t add_data_size, int *stat)
+            size_t add_data_size, int *stat,
+            const std::function<void (const get_result &)> *use = nullptr)
 {
   writer w;
   put_common (w, token_location (token), accessor, add_data, add_data_size);
@@ -541,8 +593,16 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
 
   get_result res;
   int status = 0;
+  const reply_view view = [&] (const char *data, std::size_t length) {
+    get_result in_place;
+    parse_result (in_place, data, length, want_array);
+    in_place.external = data;
+    (*use) (in_place);
+    res.used = true;
+  };
   res.reply = am_call (rank, am_kind::get, w.buffer (),
-                       stat != nullptr ? &status : nullptr);
+                       stat != nullptr ? &status : nullptr, nullptr, 0,
+                       use != nullptr ? &view : nullptr);
   if (status != 0)
     {
       report_error (status, "coindexed read from a stopped or failed image",
@@ -550,15 +610,8 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
       res.failed = true;
       return res;
     }
-  reader r (res.reply.data (), res.reply.size ());
-  res.charlen = r.get<std::uint64_t> ();
-  res.dtype = r.get<dtype_type> ();
-  res.rank = want_array ? res.dtype.rank : 0;
-  get_bounds (r, res.rank, res.lb, res.ub);
-  res.size = r.get<std::uint64_t> ();
-  r.align ();
-  res.data_offset
-      = static_cast<std::size_t> (r.take (res.size) - res.reply.data ());
+  if (!res.used)
+    parse_result (res, res.reply.data (), res.reply.size (), want_array);
   return res;
 }
 
@@ -591,7 +644,16 @@ remote_send (gaspi_rank_t rank, caf_token_t token,
       opt_src_charlen != nullptr ? *opt_src_charlen : 0));
   if (opt_dst_desc != nullptr)
     put_desc (w, opt_dst_desc);
-  if (opt_src_desc != nullptr)
+  /* The source's elements follow the request, sent from where they are
+     when contiguous.  */
+  const char *tail = nullptr;
+  std::size_t tail_size = 0;
+  if (opt_src_desc != nullptr && is_contiguous (opt_src_desc))
+    {
+      tail_size = put_array_header (w, opt_src_desc);
+      tail = static_cast<const char *> (opt_src_desc->base_addr);
+    }
+  else if (opt_src_desc != nullptr)
     put_array (w, opt_src_desc);
   else
     {
@@ -601,11 +663,12 @@ remote_send (gaspi_rank_t rank, caf_token_t token,
                                     : src_size;
       w.put (static_cast<std::uint64_t> (bytes));
       w.align ();
-      w.put_bytes (src_data, bytes);
+      tail = static_cast<const char *> (src_data);
+      tail_size = bytes;
     }
   int status = 0;
   (void)am_call (rank, am_kind::send, w.buffer (),
-                 stat != nullptr ? &status : nullptr);
+                 stat != nullptr ? &status : nullptr, tail, tail_size);
   if (status != 0)
     {
       report_error (status, "coindexed write to a stopped or failed image",
@@ -676,7 +739,7 @@ define_empty_result (gfc_descriptor_t *d)
 
 } // namespace
 
-[[nodiscard]] am_buffer
+[[nodiscard]] am_reply
 am_handle (am_kind kind, int caller_image, char *payload, std::size_t size)
 {
   switch (kind)
@@ -715,16 +778,22 @@ _gfortran_caf_get_from_remote (
       define_empty_result (opt_dst_desc);
       return;
     }
+  const std::function<void (const get_result &)> store
+      = [&] (const get_result &r) {
+          store_result (r, dst_data, opt_dst_desc, may_realloc_dst,
+                        opt_dst_charlen);
+        };
   const get_result res
       = remote_get (rank, token, opt_src_desc, opt_src_charlen, dst_size,
                     opt_dst_charlen, opt_dst_desc, opt_dst_desc != nullptr,
-                    accessor_index, add_data, add_data_size, stat);
+                    accessor_index, add_data, add_data_size, stat, &store);
   if (res.failed)
     {
       define_empty_result (opt_dst_desc);
       return;
     }
-  store_result (res, dst_data, opt_dst_desc, may_realloc_dst, opt_dst_charlen);
+  if (!res.used)
+    store (res);
 }
 
 extern "C" int32_t

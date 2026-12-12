@@ -255,29 +255,35 @@ write_to (gaspi_queue_id_t queue, gaspi_rank_t peer, std::size_t local_offset,
          && complete (queue, peer);
 }
 
-/* Send a part (LENGTH bytes at DATA) of the reply of TOTAL bytes to
-   request HDR, staged at STAGE_OFFSET of our segment.  */
+/* Send a part (LENGTH bytes at DATA, then TAIL_LENGTH bytes at TAIL)
+   of the reply of TOTAL bytes to request HDR, staged at STAGE_OFFSET of
+   our segment.  */
 [[nodiscard]] bool
 send_part (gaspi_queue_id_t queue, std::size_t stage_offset,
            const am_header &hdr, std::uint64_t total, const char *data,
-           std::uint64_t length)
+           std::uint64_t length, const char *tail = nullptr,
+           std::uint64_t tail_length = 0)
 {
   char *stage = segment_base + stage_offset;
-  const reply_header rh{
-    .total = total, .length = length, .sequence = hdr.sequence, .reserved = 0
-  };
+  const reply_header rh{ .total = total,
+                         .length = length + tail_length,
+                         .sequence = hdr.sequence,
+                         .reserved = 0 };
   std::memcpy (stage, &rh, sizeof rh);
   if (length > 0)
     std::memcpy (stage + sizeof rh, data, length);
+  if (tail_length > 0)
+    std::memcpy (stage + sizeof rh + length, tail, tail_length);
   return write_to (
       queue, rank_of_image (hdr.caller_image), stage_offset, hdr.reply_offset,
-      sizeof rh + length,
+      sizeof rh + length + tail_length,
       static_cast<gaspi_notification_id_t> (hdr.reply_notification));
 }
 
 /* Serve request HDR with PAYLOAD for a client in state CLIENT.  SEND
-   (total, data, length) sends a part of the reply, of at most ROOM
-   bytes; what does not fit is kept for part_fetch requests.  */
+   (total, data, length, tail, tail_length) sends a part of the reply, of
+   at most ROOM bytes; what does not fit is kept for part_fetch
+   requests.  */
 template <typename Send>
 void
 dispatch (const am_header &hdr, char *payload, request_state &client,
@@ -288,7 +294,7 @@ dispatch (const am_header &hdr, char *payload, request_state &client,
     {
       client.assembling.insert (client.assembling.end (), payload,
                                 payload + hdr.payload_size);
-      (void)send (0, nullptr, 0);
+      (void)send (0, nullptr, 0, nullptr, 0);
       return;
     }
   if (kind == part_fetch)
@@ -299,12 +305,12 @@ dispatch (const am_header &hdr, char *payload, request_state &client,
       if (offset > r.size ())
         fatal ("malformed reply request from image %d", hdr.caller_image);
       const std::size_t n = std::min (room, r.size () - offset);
-      (void)send (r.size (), r.data () + offset, n);
+      (void)send (r.size (), r.data () + offset, n, nullptr, 0);
       if (offset + n == r.size ())
         client.pending = am_buffer ();
       return;
     }
-  am_buffer reply;
+  am_reply reply;
   if ((hdr.flags & flag_assembled) != 0)
     {
       /* vector storage is suitably aligned for the handler.  */
@@ -314,9 +320,18 @@ dispatch (const am_header &hdr, char *payload, request_state &client,
     }
   else
     reply = am_handle (kind, hdr.caller_image, payload, hdr.payload_size);
-  const std::size_t first = std::min (room, reply.size ());
-  if (send (reply.size (), reply.data (), first) && first < reply.size ())
-    client.pending = std::move (reply);
+  if (reply.size () <= room)
+    {
+      /* One part: head and tail straight into the staging area.  */
+      (void)send (reply.size (), reply.head.data (), reply.head.size (),
+                  reply.tail, reply.tail_size);
+      return;
+    }
+  am_buffer whole = std::move (reply).flatten ();
+  const std::size_t first = std::min (room, whole.size ());
+  if (send (whole.size (), whole.data (), first, nullptr, 0)
+      && first < whole.size ())
+    client.pending = std::move (whole);
 }
 
 void
@@ -376,9 +391,10 @@ serve ()
           hdr, payload,
           clients[(2 * std::size_t{ caller }) + (hdr.reply_notification / 2)],
           room,
-          [&] (std::uint64_t total, const char *data, std::uint64_t length) {
+          [&] (std::uint64_t total, const char *data, std::uint64_t length,
+               const char *tail, std::uint64_t tail_length) {
             return send_part (progress_queue, server_offset, hdr, total, data,
-                              length);
+                              length, tail, tail_length);
           });
       serving = nullptr;
     }
@@ -402,8 +418,10 @@ serve_callback (std::size_t area, std::size_t reply_rel)
       = on_progress_thread ? progress_queue : main_queue;
   in_callback = true;
   dispatch (cb, inbox + sizeof cb, callbacks[area], room,
-            [&] (std::uint64_t total, const char *data, std::uint64_t length) {
-              return send_part (queue, inbox_offset, cb, total, data, length);
+            [&] (std::uint64_t total, const char *data, std::uint64_t length,
+                 const char *tail, std::uint64_t tail_length) {
+              return send_part (queue, inbox_offset, cb, total, data, length,
+                                tail, tail_length);
             });
   in_callback = false;
 }
@@ -440,7 +458,8 @@ am_finalize ()
 }
 
 [[nodiscard]] am_buffer
-am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
+am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status,
+         const char *tail, std::size_t tail_size, const reply_view *view)
 {
   if (status != nullptr)
     *status = 0;
@@ -454,10 +473,15 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
     return {};
   };
   if (rank == state.rank)
-    /* Run locally; vector storage is suitably aligned for the
-       handler.  */
-    return am_handle (kind, initial_image_index (), payload.data (),
-                      payload.size ());
+    {
+      /* Run locally; vector storage is suitably aligned for the
+         handler.  */
+      if (tail_size > 0)
+        payload.insert (payload.end (), tail, tail + tail_size);
+      return am_handle (kind, initial_image_index (), payload.data (),
+                        payload.size ())
+          .flatten ();
+    }
   if (in_callback)
     fatal ("coindexed access from within a coarray callback is not "
            "supported");
@@ -489,7 +513,16 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
     reply_header header;
   };
   const auto transact = [&] (am_kind k, std::uint32_t flags, const char *data,
-                             std::size_t size) -> reply_part {
+                             std::size_t data_size, const char *more = nullptr,
+                             std::size_t more_size = 0) -> reply_part {
+    const std::size_t size = data_size + more_size;
+    /* The message's payload: DATA, then MORE.  */
+    const auto fill = [&] (char *at) {
+      if (data_size > 0)
+        std::memcpy (at, data, data_size);
+      if (more_size > 0)
+        std::memcpy (at + data_size, more, more_size);
+    };
     am_header hdr{};
     hdr.kind = static_cast<std::uint32_t> (k);
     hdr.caller_image = initial_image_index ();
@@ -505,8 +538,7 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
         hdr.flags = flags;
         hdr.reply_offset = base + reply_rel;
         hdr.reply_capacity = buffer_size - reply_rel;
-        if (size > 0)
-          std::memcpy (client + sizeof hdr, data, size);
+        fill (client + sizeof hdr);
         std::memcpy (client, &hdr, sizeof hdr);
         const am_header &outer = *serving->hdr;
         if (!write_to (progress_queue, rank, base, outer.reply_offset, message,
@@ -522,9 +554,7 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
         hdr.payload_offset = base + header_bytes;
         hdr.reply_offset = base + reply_rel;
         hdr.reply_capacity = buffer_size - reply_rel;
-        if (size > 0)
-          std::memcpy (client + (is_inline ? sizeof hdr : header_bytes), data,
-                       size);
+        fill (client + (is_inline ? sizeof hdr : header_bytes));
         std::memcpy (client, &hdr, sizeof hdr);
         /* Send and wait with timeouts, so that a target that dies does
            not block us for ever.  */
@@ -586,6 +616,13 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
               = std::min<std::size_t> (max_part, inbox - sizeof (am_header));
         }
       std::uint32_t flags = 0;
+      if (payload.size () + tail_size > max_part && tail_size > 0)
+        {
+          /* Sent in parts: as one buffer.  */
+          payload.insert (payload.end (), tail, tail + tail_size);
+          tail = nullptr;
+          tail_size = 0;
+        }
       const char *data = payload.data ();
       std::size_t size = payload.size ();
       if (size > max_part)
@@ -598,7 +635,13 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
           size = 0;
         }
 
-      const auto [first, head] = transact (kind, flags, data, size);
+      const auto [first, head]
+          = transact (kind, flags, data, size, tail, tail_size);
+      if (view != nullptr && head.length == head.total)
+        {
+          (*view) (first, head.length);
+          return {};
+        }
       am_buffer reply (head.total);
       if (head.length > 0)
         std::memcpy (reply.data (), first, head.length);
