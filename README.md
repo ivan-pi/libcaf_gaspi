@@ -4,7 +4,8 @@ A GNU Fortran coarray runtime library built on
 [GASPI](https://www.gaspi.de/) through
 [GPI-2](https://github.com/cc-hpc-itwm/GPI-2). Programs compiled with
 `gfortran -fcoarray=lib` link against `libcaf_gaspi` instead of
-OpenCoarrays or GCC's own `libcaf_shmem`.
+OpenCoarrays or GCC's own `libcaf_shmem`. It targets runs across
+nodes; on a single node, `libcaf_shmem` is the faster choice.
 
 It implements the coarray ABI of GCC 16 and later
 (`libgfortran/caf/libcaf.h`, vendored in `include/`). Older GCC
@@ -16,15 +17,14 @@ A second library, `libprif_gaspi`, implements the
 PRIF: LLVM flang (`-fcoarray`) and LFortran (`--coarray=true`). See
 [PRIF](#prif) below.
 
-**Status:** early development. Start-up, `this_image`, `num_images`,
-`SYNC ALL`, `SYNC MEMORY`, `STOP`, `ERROR STOP`, coarray allocation,
-coindexed reads and writes (scalars, sections, vector subscripts,
-characters, derived types with allocatable components), `SYNC IMAGES`,
-`LOCK`/`UNLOCK`, `CRITICAL`, events, atomic subroutines, collective
-subroutines, `RANDOM_INIT`, teams and failed/stopped images
-(`FAIL IMAGE`, `IMAGE_STATUS`, `FAILED_IMAGES`, `STOPPED_IMAGES`,
-`STAT_FAILED_IMAGE` and `STAT_STOPPED_IMAGE` from image control
-statements, coindexed accesses and collectives) work. See the [project plan](docs/plan.md) for the milestones.
+**Status:** feature-complete for what gfortran 16 can generate: all 45
+entry points are implemented (milestones M0–M7), including teams and
+failed/stopped images. The unit tests, 79 of 82 GCC coarray tests and
+94 of 99 OpenCoarrays tests pass. Known gaps are on the gfortran side:
+whole-object coindexed copies of derived types with allocatable
+components, and `CO_BROADCAST` into unallocated components. All PRIF
+0.8 procedures are implemented too. Next is the performance of
+inter-node communication (M8); see the [project plan](docs/plan.md).
 
 ## Requirements
 
@@ -105,6 +105,9 @@ a pinned commit) passes except its `prif_stop` tests, which need fpm.
 Design and status: [docs/prif.md](docs/prif.md).
 
 ## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the code style and test
+conventions.
 
 The library is written in C++20 in GNU style. Formatting and static
 analysis are checked by [pre-commit](https://pre-commit.com/):
