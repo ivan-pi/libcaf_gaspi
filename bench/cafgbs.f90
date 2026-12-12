@@ -1,6 +1,13 @@
-! Coarray counterparts of the NeuwirthLab GPI-2 micro-benchmarks
-! (gbs_write_lat, gbs_read_lat, gbs_barrier, gbs_atomic_fadd,
-! gbs_allreduce): 2 images, image 1 drives, median of ITERS after WARMUP.
+! cafgbs: coarray counterparts of the GPI-2 micro-benchmarks.
+! SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
+!
+! Written independently for libcaf_gaspi; no code is taken from the
+! GPI-2 Benchmarks.  It measures the same operations as their
+! gbs_write_lat, gbs_read_lat, gbs_atomic_fadd, gbs_barrier and
+! gbs_allreduce, so that the two can be compared:
+!   GPI-2 Benchmarks, N. J. Bartelheimer and S. M. Neuwirth,
+!   https://github.com/NeuwirthLab/gpi-2-benchmarks
+! 2 images, image 1 drives, median of ITERS after WARMUP iterations.
 program cafgbs
   use, intrinsic :: iso_fortran_env, only: int8, int64, atomic_int_kind
   implicit none
