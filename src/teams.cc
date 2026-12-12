@@ -77,23 +77,32 @@ select_team (const caf_team_t *team_var, const int *team_number)
     return current_team;
   if (*team_number == -1)
     return &initial_team ();
-  /* A sibling of the current team.  */
+  /* A sibling of the current team (F2023 9.6).  As an extension, like
+     libcaf_shmem, also a team formed in the current team.  */
   const team &cur = *current_team;
-  if (!cur.siblings)
-    return nullptr;
-  const auto it = cur.siblings->find (*team_number);
-  if (it == cur.siblings->end ())
-    return nullptr;
-  static std::map<std::pair<const void *, int>, team> cache;
-  team &t = cache[{ cur.siblings.get (), *team_number }];
-  if (t.members.empty ())
+  for (const auto &family : { cur.siblings, cur.children })
     {
-      t.members = it->second;
-      t.number = *team_number;
-      t.siblings = cur.siblings;
-      t.index = -1; /* This image is not a member.  */
+      if (!family)
+        continue;
+      const auto it = family->find (*team_number);
+      if (it == family->end ())
+        continue;
+      static std::map<std::pair<const void *, int>, team> cache;
+      team &t = cache[{ family.get (), *team_number }];
+      if (t.members.empty ())
+        {
+          t.members = it->second;
+          t.number = *team_number;
+          t.siblings = family;
+          const auto me
+              = std::find (t.members.begin (), t.members.end (), state.rank);
+          t.index = me == t.members.end ()
+                        ? -1
+                        : static_cast<int> (me - t.members.begin ());
+        }
+      return &t;
     }
-  return &t;
+  return nullptr;
 }
 
 namespace
@@ -213,6 +222,7 @@ _gfortran_caf_form_team (int team_no, caf_team_t *team, int *new_index,
   t->index = static_cast<int> (
       std::find (t->members.begin (), t->members.end (), state.rank)
       - t->members.begin ());
+  current_team->children = siblings;
   t->siblings = std::move (siblings);
   *team = t;
   set_success (stat, errmsg, errmsg_len);
