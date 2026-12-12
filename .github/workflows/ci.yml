@@ -1,6 +1,7 @@
 # Continuous integration for libcaf_gaspi.
 #
-# build-test: every push and pull request.  gfortran/g++ 16 from the
+# build-test: pull requests (each update of a PR), pushes to main and on
+#   demand.  gfortran/g++ 16 from the
 #   ubuntu-toolchain-r/test PPA, GPI-2 with the TCP device (cached), the
 #   unit tests against libcaf_gaspi and libcaf_shmem, and the pre-commit
 #   hooks (clang-format, clang-tidy).
@@ -9,8 +10,9 @@
 name: CI
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
