@@ -154,8 +154,9 @@ namespace
 const caf_gaspi::team &
 team_of (const caf_team_t *team)
 {
-  const caf_gaspi::team *t = select_team (team, nullptr);
-  return t != nullptr ? *t : *current_team;
+  if (team != nullptr && *team != nullptr)
+    return *static_cast<const caf_gaspi::team *> (*team);
+  return *current_team;
 }
 
 template <typename T>
@@ -226,8 +227,10 @@ _gfortran_caf_image_status (int image, caf_team_t *team)
 {
   const caf_gaspi::team &t = team_of (team);
   gaspi_rank_t rank = 0;
+  /* Like libcaf_shmem (and GCC's tests): an image index beyond the team
+     is reported as stopped.  */
   if (!team_rank (t, image, &rank))
-    fatal ("IMAGE_STATUS: invalid image index %d", image);
+    return CAF_STAT_STOPPED_IMAGE;
   return rank == state.rank ? 0 : image_state (rank);
 }
 

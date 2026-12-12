@@ -65,7 +65,14 @@ teams_init ()
 select_team (const caf_team_t *team_var, const int *team_number)
 {
   if (team_var != nullptr && *team_var != nullptr)
-    return static_cast<const team *> (*team_var);
+    {
+      /* TEAM= must name the current team or an ancestor (F2023 9.6).  */
+      const auto *wanted = static_cast<const team *> (*team_var);
+      for (const team *t = current_team; t != nullptr; t = t->parent)
+        if (t == wanted)
+          return wanted;
+      return wanted == &initial_team () ? wanted : nullptr;
+    }
   if (team_number == nullptr)
     return current_team;
   if (*team_number == -1)
