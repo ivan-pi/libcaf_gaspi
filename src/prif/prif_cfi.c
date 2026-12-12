@@ -240,12 +240,3 @@ prif_gaspi_co_reduce (CFI_cdesc_t *a, prif_op_wrapper op, void *cdata,
     copy_elements (a, buf, 0);
   free (buf);
 }
-
-void
-prif_gaspi_co_reduce_bytes (void *p, size_t elem, size_t count,
-                            prif_op_wrapper op, void *cdata, int result_image,
-                            int *stat, char *errmsg, size_t errmsg_len)
-{
-  (void)prif_gaspi_co_reduce_buffer (p, count, elem, op, cdata, result_image,
-                                     stat, errmsg, errmsg_len);
-}
