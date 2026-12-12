@@ -41,8 +41,10 @@ Living summary of the development plan. Decisions so far:
   pairwise notification protocols that stop waiting for such images
   and report `STAT_STOPPED_IMAGE` / `STAT_FAILED_IMAGE`. Coindexed
   access to a stopped or failed image returns `STAT_STOPPED_IMAGE` /
-  `STAT_FAILED_IMAGE` (or terminates without `STAT=`). Not yet
-  failure-tolerant: collectives.
+  `STAT_FAILED_IMAGE` (or terminates without `STAT=`). Collectives
+  carry a status word with every message, so a failure found anywhere
+  in the tree reaches every survivor, which all return
+  `STAT_FAILED_IMAGE`.
 
 ## Milestones
 

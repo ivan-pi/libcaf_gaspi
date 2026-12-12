@@ -54,6 +54,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <complex>
 #include <cstring>
 #include <functional>
@@ -98,41 +99,81 @@ using combiner
     = std::function<void (char *dst, const char *src, std::size_t count)>;
 
 void
-send_to (gaspi_rank_t rank, std::size_t slot, const char *data,
-         std::size_t bytes)
+send_to (gaspi_rank_t rank, std::size_t slot, std::uint64_t status,
+         const char *data, std::size_t bytes)
 {
-  std::memcpy (slot_ptr (send_slot), data, bytes);
-  CAF_GASPI_CHECK (gaspi_write_notify (
+  /* Messages start with a status word: 0, or CAF_STAT_FAILED_IMAGE if a
+     failed image was found on the way.  */
+  if (image_state (rank) == CAF_STAT_FAILED_IMAGE)
+    return;
+  char *out = slot_ptr (send_slot);
+  std::memcpy (out, &status, sizeof status);
+  if (bytes > 0)
+    std::memcpy (out + sizeof status, data, bytes);
+  const gaspi_return_t ret = gaspi_write_notify (
       coll_segment, send_slot * slot_size, rank, coll_segment,
-      slot * slot_size, std::max<std::size_t> (bytes, 1),
-      static_cast<gaspi_notification_id_t> (slot), 1, main_queue,
-      GASPI_BLOCK));
-  CAF_GASPI_CHECK (gaspi_wait (main_queue, GASPI_BLOCK));
+      slot * slot_size, sizeof status + bytes,
+      static_cast<gaspi_notification_id_t> (slot), 1, main_queue, 5000);
+  if (ret != GASPI_SUCCESS || gaspi_wait (main_queue, 5000) != GASPI_SUCCESS)
+    (void)check_alive (rank);
 }
 
+/* Wait for the message from SENDER in SLOT.  Returns its data, or null
+   with *STATUS set if SENDER failed.  */
 [[nodiscard]] const char *
-receive (std::size_t slot)
+receive (std::size_t slot, gaspi_rank_t sender, std::uint64_t *status)
 {
   const auto id = static_cast<gaspi_notification_id_t> (slot);
-  gaspi_notification_id_t got = 0;
-  CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
-    return gaspi_notify_waitsome (coll_segment, id, 1, &got, t);
-  }));
-  gaspi_notification_t value = 0;
-  CAF_GASPI_CHECK (gaspi_notify_reset (coll_segment, got, &value));
-  return slot_ptr (slot);
+  auto last_check = std::chrono::steady_clock::now ();
+  for (unsigned attempt = 0;; ++attempt)
+    {
+      gaspi_notification_id_t got = 0;
+      if (gaspi_notify_waitsome (coll_segment, id, 1, &got, GASPI_TEST)
+          == GASPI_SUCCESS)
+        {
+          gaspi_notification_t value = 0;
+          CAF_GASPI_CHECK (gaspi_notify_reset (coll_segment, got, &value));
+          const char *msg = slot_ptr (slot);
+          std::memcpy (status, msg, sizeof *status);
+          return msg + sizeof *status;
+        }
+      if (image_state (sender) == CAF_STAT_FAILED_IMAGE)
+        {
+          *status = CAF_STAT_FAILED_IMAGE;
+          return nullptr;
+        }
+      const auto now = std::chrono::steady_clock::now ();
+      if (now - last_check > std::chrono::seconds (1))
+        {
+          last_check = now;
+          if (!check_alive (sender))
+            {
+              *status = CAF_STAT_FAILED_IMAGE;
+              return nullptr;
+            }
+        }
+      if (attempt > 64)
+        {
+          const timespec t{ .tv_sec = 0, .tv_nsec = 20000 };
+          nanosleep (&t, nullptr);
+        }
+    }
 }
 
 /* Allreduce of DATA (COUNT elements of ELEM bytes) in place over the
-   images of team T.  Tree positions are image indices in T.  */
-void
+   images of team T.  Tree positions are image indices in T.  Returns 0,
+   or CAF_STAT_FAILED_IMAGE if an image of the team has failed; then
+   every surviving image returns it and DATA is undefined.  A failure
+   found anywhere travels up to the root with the partial results and
+   back down with the broadcast, so all survivors agree.  */
+[[nodiscard]] int
 allreduce (char *data, std::size_t count, std::size_t elem,
            const combiner &combine, const team &t = *current_team)
 {
   const auto n = static_cast<std::size_t> (t.size ());
   const auto me = static_cast<std::size_t> (t.index);
   if (n == 1)
-    return;
+    return 0;
   static char dummy = 0;
   if (count == 0)
     {
@@ -141,41 +182,58 @@ allreduce (char *data, std::size_t count, std::size_t elem,
       elem = 1;
       data = &dummy;
     }
-  if (elem > slot_size)
+  const std::size_t room = slot_size - sizeof (std::uint64_t);
+  if (elem > room)
     fatal ("collective on elements of %zu bytes is not supported", elem);
-  const std::size_t per_chunk = slot_size / elem;
+  const std::size_t per_chunk = room / elem;
 
   for (std::size_t first = 0; first < count; first += per_chunk)
     {
       const std::size_t m = std::min (per_chunk, count - first);
       char *chunk = data + (first * elem);
       const std::size_t bytes = m * elem;
+      std::uint64_t st = 0;
 
-      /* Reduce towards rank 0.  */
+      /* Reduce towards index 0.  */
       std::size_t mask = 1;
       for (; mask < n; mask <<= 1)
         {
           if ((me & mask) != 0)
             {
-              send_to (t.members[me - mask], reduce_slot (state.rank), chunk,
-                       bytes);
+              send_to (t.members[me - mask], reduce_slot (state.rank), st,
+                       chunk, bytes);
               break;
             }
           if (me + mask < n)
-            combine (chunk, receive (reduce_slot (t.members[me + mask])), m);
+            {
+              const gaspi_rank_t child = t.members[me + mask];
+              std::uint64_t cst = 0;
+              const char *in = receive (reduce_slot (child), child, &cst);
+              if (cst != 0)
+                st = cst;
+              else if (st == 0)
+                combine (chunk, in, m);
+            }
         }
-      /* Broadcast back down the same tree.  */
+      /* Broadcast back down the same tree, with the root's status.  */
       if (me != 0)
         {
           /* The parent clears the lowest set bit of our index.  */
-          const std::size_t parent = me & (me - 1);
-          std::memcpy (chunk, receive (bcast_slot (t.members[parent])), bytes);
+          const gaspi_rank_t parent = t.members[me & (me - 1)];
+          std::uint64_t pst = 0;
+          const char *in = receive (bcast_slot (parent), parent, &pst);
+          st = pst;
+          if (st == 0)
+            std::memcpy (chunk, in, bytes);
         }
       for (mask >>= 1; mask > 0; mask >>= 1)
         if (me + mask < n && (me & mask) == 0)
-          send_to (t.members[me + mask], bcast_slot (state.rank), chunk,
-                   bytes);
+          send_to (t.members[me + mask], bcast_slot (state.rank), st, chunk,
+                   st == 0 ? bytes : 0);
+      if (st != 0)
+        return static_cast<int> (st);
     }
+  return 0;
 }
 
 /* --- Packing of (possibly strided) arrays.  --- */
@@ -189,7 +247,7 @@ elem_size (const gfc_descriptor_t *d)
 /* Pack A, run the allreduce, unpack.  With a RESULT_IMAGE, A on the
    other images becomes undefined by the standard; like libcaf_shmem
    (and GCC's tests) we leave it unchanged there.  */
-void
+[[nodiscard]] int
 collective (gfc_descriptor_t *a, std::size_t elem, const combiner &combine,
             int result_image = 0)
 {
@@ -198,12 +256,14 @@ collective (gfc_descriptor_t *a, std::size_t elem, const combiner &combine,
   std::size_t k = 0;
   for_each_element (
       a, [&] (char *p) { std::memcpy (buf.data () + (k++ * elem), p, elem); });
-  allreduce (buf.data (), n, elem, combine);
+  if (const int st = allreduce (buf.data (), n, elem, combine); st != 0)
+    return st;
   if (result_image != 0 && result_image != current_team->index + 1)
-    return;
+    return 0;
   k = 0;
   for_each_element (
       a, [&] (char *p) { std::memcpy (p, buf.data () + (k++ * elem), elem); });
+  return 0;
 }
 
 template <typename T, typename Op>
@@ -360,6 +420,16 @@ select_reduction (const gfc_descriptor_t *a, reduction r, int a_len)
          static_cast<int> (GFC_DESCRIPTOR_TYPE (a)), size);
 }
 
+void
+finish_collective (int status, int *stat, char *errmsg, size_t errmsg_len)
+{
+  if (status == 0)
+    set_success (stat, errmsg, errmsg_len);
+  else
+    report_error (status, "collective subroutine: failed image in the team",
+                  stat, errmsg, errmsg_len);
+}
+
 [[nodiscard]] bool
 check_result_image (int result_image, int *stat, char *errmsg,
                     size_t errmsg_len)
@@ -379,8 +449,9 @@ reduce (gfc_descriptor_t *a, int result_image, reduction r, int a_len,
 {
   if (!check_result_image (result_image, stat, errmsg, errmsg_len))
     return;
-  collective (a, elem_size (a), select_reduction (a, r, a_len), result_image);
-  set_success (stat, errmsg, errmsg_len);
+  finish_collective (collective (a, elem_size (a),
+                                 select_reduction (a, r, a_len), result_image),
+                     stat, errmsg, errmsg_len);
 }
 
 /* CO_REDUCE: calling conventions of the user operation as in
@@ -486,27 +557,29 @@ collectives_init ()
 [[nodiscard]] std::uint64_t
 sum_u64 (std::uint64_t value)
 {
-  allreduce (reinterpret_cast<char *> (&value), 1, sizeof value,
-             typed<std::uint64_t> (
-                 [] (std::uint64_t x, std::uint64_t y) { return x + y; }),
-             initial_team ());
+  (void)allreduce (
+      reinterpret_cast<char *> (&value), 1, sizeof value,
+      typed<std::uint64_t> (
+          [] (std::uint64_t x, std::uint64_t y) { return x + y; }),
+      initial_team ());
   return value;
 }
 
 void
 team_allreduce_barrier (const team &t)
 {
-  allreduce (nullptr, 0, 1, [] (char *, const char *, std::size_t) {}, t);
+  (void)allreduce (
+      nullptr, 0, 1, [] (char *, const char *, std::size_t) {}, t);
 }
 
 [[nodiscard]] std::vector<std::int64_t>
 team_sum_i64 (const team &t, std::vector<std::int64_t> values)
 {
-  allreduce (reinterpret_cast<char *> (values.data ()), values.size (),
-             sizeof (std::int64_t),
-             typed<std::int64_t> (
-                 [] (std::int64_t x, std::int64_t y) { return x + y; }),
-             t);
+  (void)allreduce (reinterpret_cast<char *> (values.data ()), values.size (),
+                   sizeof (std::int64_t),
+                   typed<std::int64_t> (
+                       [] (std::int64_t x, std::int64_t y) { return x + y; }),
+                   t);
   return values;
 }
 
@@ -542,9 +615,10 @@ _gfortran_caf_co_reduce (gfc_descriptor_t *a, void *(*opr) (void *, void *),
 {
   if (!check_result_image (result_image, stat, errmsg, errmsg_len))
     return;
-  collective (a, elem_size (a), user_combiner (a, opr, opr_flags),
-              result_image);
-  set_success (stat, errmsg, errmsg_len);
+  finish_collective (collective (a, elem_size (a),
+                                 user_combiner (a, opr, opr_flags),
+                                 result_image),
+                     stat, errmsg, errmsg_len);
 }
 
 extern "C" void
@@ -570,16 +644,17 @@ _gfortran_caf_co_broadcast (gfc_descriptor_t *a, int source_image, int *stat,
     std::memcpy (buf.data () + (k * rec) + 1, p, size);
     ++k;
   });
-  allreduce (buf.data (), n, rec,
-             [rec] (char *dst, const char *src, std::size_t count) {
-               for (std::size_t i = 0; i < count; ++i)
-                 if (src[i * rec] != 0)
-                   std::memcpy (dst + (i * rec), src + (i * rec), rec);
-             });
+  const int st
+      = allreduce (buf.data (), n, rec,
+                   [rec] (char *dst, const char *src, std::size_t count) {
+                     for (std::size_t i = 0; i < count; ++i)
+                       if (src[i * rec] != 0)
+                         std::memcpy (dst + (i * rec), src + (i * rec), rec);
+                   });
   k = 0;
   for_each_element (a, [&] (char *p) {
     std::memcpy (p, buf.data () + (k * rec) + 1, size);
     ++k;
   });
-  set_success (stat, errmsg, errmsg_len);
+  finish_collective (st, stat, errmsg, errmsg_len);
 }

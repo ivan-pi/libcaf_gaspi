@@ -110,6 +110,7 @@ caf_test(stopped_image SHMEM_BROKEN_FROM 2)
 # The killed image ends the job with status 137 (SIGKILL).
 caf_test(killed_image EXIT_CODE nonzero GASPI_ONLY IMAGES 4 7)
 caf_test(access_failed GASPI_ONLY IMAGES 4 7)
+caf_test(collective_failed GASPI_ONLY IMAGES 4 7)
 # libcaf_shmem 16.2 supports only integer and real(4/8) in CO_SUM,
 # CO_MIN and CO_MAX.
 caf_test(collectives_more_types GASPI_ONLY)
