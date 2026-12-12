@@ -53,6 +53,23 @@ def find_programs(oc_src):
     return programs
 
 
+# Programs built from several targets (add_library + add_executable),
+# which find_programs does not parse: target -> (directory, sources,
+# extra compiler options).  Burgers needs its compiler-capabilities
+# include file, copied into the output directory.
+MULTI_FILE = {
+    "co_heat": ("src/tests/integration/pde_solvers/coarrayHeatSimplified",
+                ["local_field.f90", "global_field.f90", "main.f90"], []),
+    "coarray_burgers_pde": (
+        "src/tests/integration/pde_solvers/coarrayBurgers",
+        ["library/object_interface.F90",
+         "library/ForTrilinos_assertion_utility.F90",
+         "library/co_object_interface.F90",
+         "local_field.F90", "global_field.F90", "main.F90"],
+        ["-I", "{out}"]),
+}
+
+
 def find_tests(oc_src):
     """List of (name, images, target, args) from the top CMakeLists."""
     text = strip_comments((oc_src / "CMakeLists.txt").read_text())
@@ -125,6 +142,15 @@ def main():
         util_objs.append(str(obj))
 
     programs = find_programs(oc_src)
+    extra_opts = {}
+    for target, (d, srcs, opts) in MULTI_FILE.items():
+        paths = [oc_src / d / f for f in srcs]
+        if all(p.exists() for p in paths):
+            programs[target] = paths
+            extra_opts[target] = [o.replace("{out}", str(out)) for o in opts]
+    caps = oc_src / MULTI_FILE["coarray_burgers_pde"][0] / "include-files" / "gfortran_capabilities.txt"
+    if caps.exists():
+        (out / "compiler_capabilities.txt").write_text(caps.read_text())
     tests = [t for t in find_tests(oc_src) if not args.tests or t[0] in args.tests]
 
     built = {}
@@ -132,7 +158,8 @@ def main():
     def build_program(target):
         exe = out / target
         sources = [str(s) for s in programs[target]]
-        rc, log = run(compile_cmd + ["-O2", "-w", *DEFINES, "-I", str(moddir),
+        rc, log = run(compile_cmd + ["-O2", "-w", *DEFINES, *extra_opts.get(target, []),
+                                     "-I", str(moddir),
                                      "-J", str(out / ("mod_" + target)), *sources,
                                      *util_objs, "-o", str(exe), *link_extra],
                       cwd=out)

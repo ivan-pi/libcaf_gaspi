@@ -9,8 +9,8 @@
 # (-O2 plus its dg-options) and run with every image count.  A test
 # marked dg-shouldfail must exit with a nonzero status.  Results go to
 # OUT_DIR/results.txt, one "STATUS test images" line per run, and a
-# summary is printed.  Tests that need auxiliary sources or modules are
-# reported as UNSUPPORTED.
+# summary is printed.  dg-additional-sources are compiled with the test;
+# tests that need dg-compile-aux-modules are reported as UNSUPPORTED.
 
 set -u
 
@@ -60,10 +60,15 @@ directive ()
 for src in "${tests[@]}"; do
   name=$(basename "$src")
   grep -q 'dg-do run' "$src" || continue
-  if grep -qE 'dg-compile-aux-modules|dg-additional-sources' "$src"; then
+  if grep -qE 'dg-compile-aux-modules' "$src"; then
     echo "UNSUPPORTED $name -" >> "$results"
     continue
   fi
+  # dg-additional-sources: compiled after the main file, in order.
+  extra=()
+  for f in $(directive additional-sources "$src"); do
+    extra+=("$suite/$f")
+  done
   opts=$(directive options "$src" | sed 's/{.*//; s/"//g' | tr '\n' ' ')
   opts="$opts $(directive additional-options "$src" | grep -v 'target' | sed 's/"//g' | tr '\n' ' ')"
   opts=$(echo "$opts" | sed 's/-fdump-tree-[a-z]*//g')
@@ -73,7 +78,7 @@ for src in "${tests[@]}"; do
   exe="$out_dir/${name%.*}"
   log="$out_dir/${name%.*}.log"
   # shellcheck disable=SC2086
-  if ! (cd "$out_dir" && "$caf" -O2 -w $opts "$src" -o "$exe") > "$log" 2>&1; then
+  if ! (cd "$out_dir" && "$caf" -O2 -w $opts "$src" "${extra[@]}" -o "$exe") > "$log" 2>&1; then
     echo "COMPILE-FAIL $name -" >> "$results"
     continue
   fi
