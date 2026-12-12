@@ -36,7 +36,8 @@ submodule (prif:prif_common_s) prif_access_s
 
   ! Lock outcomes of prif_gaspi_lock / _unlock (prif_runtime.cc).
   integer(c_int), parameter :: lock_held_by_me = 2001, &
-      lock_not_locked = 2002, lock_held_by_other = 2003
+      lock_not_locked = 2002, lock_held_by_other = 2003, &
+      lock_taken_over = 2004
 
   interface
     function c_strided(put, image, remote, rstride, local, lstride, elem, &
@@ -144,6 +145,10 @@ contains
     case (lock_held_by_other)
       s = PRIF_STAT_LOCKED_OTHER_IMAGE
       msg = what // ': lock variable is locked by another image'
+    case (lock_taken_over)
+      ! F2023 11.7.10: the lock now belongs to this image.
+      s = PRIF_STAT_UNLOCKED_FAILED_IMAGE
+      msg = what // ': lock variable was locked by a failed image'
     case default
       call transferred(code, what, stat, errmsg, errmsg_alloc)
       return
@@ -902,6 +907,7 @@ contains
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     integer(c_int) :: got, code
+    got = 0
     code = c_lock(image_num, &
         remote_address(coarray_handle, image_num, offset), &
         merge(1_c_int, 0_c_int, present(acquired_lock)), got)
@@ -931,6 +937,7 @@ contains
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     integer(c_int) :: got, code
+    got = 0
     code = c_lock(image_num, &
         lock_var_ptr, &
         merge(1_c_int, 0_c_int, present(acquired_lock)), got)
@@ -955,11 +962,14 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: got
+    integer(c_int) :: got, code
     ! The lock word of image 1 of the critical construct's coarray.
-    call lock_outcome(c_lock(1_c_int, &
-        remote_address(critical_coarray, 1_c_int, 0_c_size_t), &
-        0_c_int, got), 'prif_critical', stat, errmsg, errmsg_alloc)
+    code = c_lock(1_c_int, &
+        remote_address(critical_coarray, 1_c_int, 0_c_size_t), 0_c_int, got)
+    ! F2023 11.1.6: entering after the previous image in the construct
+    ! failed gives STAT_FAILED_IMAGE.
+    if (code == lock_taken_over) code = caf_stat_failed_image
+    call lock_outcome(code, 'prif_critical', stat, errmsg, errmsg_alloc)
   end subroutine prif_critical
 
   module subroutine prif_end_critical(critical_coarray)

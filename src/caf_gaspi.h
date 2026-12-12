@@ -447,6 +447,15 @@ heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
 [[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
                    gaspi_atomic_value_t expect, gaspi_atomic_value_t desired);
+/* The same on the 64-bit word at OFF of segment SEG (heap_segment or
+   one of PRIF's segments).  */
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_fetch_add (gaspi_segment_id_t seg, gaspi_offset_t off,
+                   gaspi_rank_t rank, gaspi_atomic_value_t add);
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off,
+                      gaspi_rank_t rank, gaspi_atomic_value_t expect,
+                      gaspi_atomic_value_t desired);
 
 /* Compiler-generated accessors (accessor.cc).  */
 using accessor_t

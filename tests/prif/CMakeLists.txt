@@ -60,6 +60,8 @@ function(prif_test name source)
 endfunction()
 
 prif_test(locks_notify locks_notify.f90)
+prif_test(failed_image failed_image.f90 IMAGES 2 4 7)
+prif_test(collective_sections collective_sections.f90)
 prif_test(coindexed coindexed.f90 COARRAY)
 prif_test(teams teams.f90 COARRAY)
 

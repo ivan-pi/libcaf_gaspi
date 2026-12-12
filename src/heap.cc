@@ -86,23 +86,37 @@ heap_atomic (gaspi_rank_t rank, Op op)
 } // namespace
 
 [[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_fetch_add (gaspi_segment_id_t seg, gaspi_offset_t off,
+                   gaspi_rank_t rank, gaspi_atomic_value_t add)
+{
+  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
+    return gaspi_atomic_fetch_add (seg, off, rank, add, old, GASPI_BLOCK);
+  });
+}
+
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off,
+                      gaspi_rank_t rank, gaspi_atomic_value_t expect,
+                      gaspi_atomic_value_t desired)
+{
+  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
+    return gaspi_atomic_compare_swap (seg, off, rank, expect, desired, old,
+                                      GASPI_BLOCK);
+  });
+}
+
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
                 gaspi_atomic_value_t add)
 {
-  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
-    return gaspi_atomic_fetch_add (heap_segment, off, rank, add, old,
-                                   GASPI_BLOCK);
-  });
+  return segment_fetch_add (heap_segment, off, rank, add);
 }
 
 [[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
                    gaspi_atomic_value_t expect, gaspi_atomic_value_t desired)
 {
-  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
-    return gaspi_atomic_compare_swap (heap_segment, off, rank, expect, desired,
-                                      old, GASPI_BLOCK);
-  });
+  return segment_compare_swap (heap_segment, off, rank, expect, desired);
 }
 
 void
