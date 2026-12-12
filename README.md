@@ -66,9 +66,7 @@ Environment variables (kept to a minimum on purpose):
 | `CAF_GASPI_HEAP_SIZE` | Memory for coarrays per image, e.g. `1G` (default `256M`) |
 | `CAF_GASPI_DEBUG` | `1`: report the set-up of every image on stderr |
 
-GPI-2's own variables (e.g. `GASPI_TRACE`) work as usual. A single
-coindexed transfer is currently limited to 16 MiB; larger transfers will
-be split into chunks.
+GPI-2's own variables (e.g. `GASPI_TRACE`) work as usual.
 
 ## Development
 

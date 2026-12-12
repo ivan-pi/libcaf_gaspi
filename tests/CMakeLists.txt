@@ -82,6 +82,7 @@ caf_test(stop_code EXIT_CODE 3)
 caf_test(error_stop EXIT_CODE 7 SHMEM_BROKEN_FROM 2)
 # libcaf_shmem has no fixed heap and the allocation succeeds lazily.
 caf_test(heap_exhausted GASPI_ONLY)
+caf_test(large_transfer IMAGES 1 2 4)
 caf_test(get_put_scalar)
 caf_test(get_put_array)
 caf_test(alloc_coarray_access)

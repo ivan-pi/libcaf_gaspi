@@ -46,6 +46,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -68,13 +69,28 @@ struct am_header
   std::uint32_t kind;
   std::int32_t caller_image;
   std::uint32_t reply_notification; /* Notification id of the area.  */
-  std::uint32_t padding;
-  std::uint64_t payload_offset; /* In the caller's segment.  */
+  std::uint32_t flags;              /* flag_assembled.  */
+  std::uint64_t payload_offset;     /* In the caller's segment.  */
   std::uint64_t payload_size;
   std::uint64_t reply_offset;   /* In the caller's segment.  */
   std::uint64_t reply_capacity; /* Bytes available there.  */
 };
 static_assert (sizeof (am_header) <= header_bytes);
+
+/* The request's payload was sent before in part_append messages.  */
+constexpr std::uint32_t flag_assembled = 1;
+
+/* Internal message kinds for transfers larger than the buffers.  */
+constexpr auto part_append = static_cast<am_kind> (100);
+constexpr auto part_fetch = static_cast<am_kind> (101);
+
+/* Reply layout: total length, offset of this part, its length, bytes.  */
+struct reply_header
+{
+  std::uint64_t total;
+  std::uint64_t offset;
+  std::uint64_t length;
+};
 
 std::size_t buffer_size = 0;
 char *segment_base = nullptr;
@@ -85,6 +101,11 @@ std::thread *progress_thread = nullptr;
 /* Serialises application threads (e.g. OpenMP) using area 0.  */
 std::mutex client_mutex;
 thread_local bool on_progress_thread = false;
+
+/* Progress thread only: per calling image, a request payload being
+   assembled and a reply being fetched in parts.  */
+std::vector<am_buffer> assembling;
+std::vector<am_buffer> pending_reply;
 
 [[nodiscard]] std::size_t
 area_offset (std::size_t area)
@@ -98,8 +119,8 @@ align_up (std::size_t n, std::size_t a)
   return (n + a - 1) / a * a;
 }
 
-/* CAF_GASPI_BUFFER_SIZE is an internal knob, not a documented option:
-   it goes away once large transfers are split into chunks.  */
+/* CAF_GASPI_BUFFER_SIZE is an internal knob for testing the splitting
+   of large transfers, not a documented option.  */
 [[nodiscard]] std::size_t
 buffer_size_from_env ()
 {
@@ -110,27 +131,44 @@ buffer_size_from_env ()
   return align_up (n, 64);
 }
 
-/* Reply layout: 8-byte length followed by the reply bytes.  */
+/* Send PART of a reply (from OFFSET, of a reply of TOTAL bytes).  */
 void
-send_reply (const am_header &hdr, const am_buffer &reply)
+send_reply_part (const am_header &hdr, std::uint64_t total,
+                 std::uint64_t offset, const char *data, std::uint64_t length)
 {
   const std::size_t server_offset = area_offset (server_area);
   char *server = segment_base + server_offset;
-  const std::uint64_t len = reply.size ();
-  if (sizeof len + len > hdr.reply_capacity || sizeof len + len > buffer_size)
-    fatal ("reply of %lu bytes to image %d exceeds the communication "
-           "buffer; transfers this large are not supported yet",
-           static_cast<unsigned long> (len), hdr.caller_image);
-  std::memcpy (server, &len, sizeof len);
-  if (len > 0)
-    std::memcpy (server + sizeof len, reply.data (), len);
+  const reply_header rh{ .total = total, .offset = offset, .length = length };
+  std::memcpy (server, &rh, sizeof rh);
+  if (length > 0)
+    std::memcpy (server + sizeof rh, data, length);
   const auto caller = static_cast<gaspi_rank_t> (hdr.caller_image - 1);
   CAF_GASPI_CHECK (gaspi_write_notify (
       am_segment, server_offset, caller, am_segment, hdr.reply_offset,
-      sizeof len + len,
+      sizeof rh + length,
       static_cast<gaspi_notification_id_t> (hdr.reply_notification), 1,
       progress_queue, GASPI_BLOCK));
   CAF_GASPI_CHECK (gaspi_wait (progress_queue, GASPI_BLOCK));
+}
+
+/* Largest reply part that fits the caller's reply area and ours.  */
+[[nodiscard]] std::size_t
+reply_room (const am_header &hdr)
+{
+  return std::min<std::size_t> (hdr.reply_capacity, buffer_size)
+         - sizeof (reply_header);
+}
+
+/* Send REPLY, keeping what does not fit for part_fetch requests.  */
+void
+send_reply (const am_header &hdr, am_buffer reply)
+{
+  const std::size_t room = reply_room (hdr);
+  const std::size_t first = std::min (room, reply.size ());
+  send_reply_part (hdr, reply.size (), 0, reply.data (), first);
+  if (first < reply.size ())
+    pending_reply[static_cast<std::size_t> (hdr.caller_image - 1)]
+        = std::move (reply);
 }
 
 void
@@ -150,6 +188,7 @@ serve ()
       if (kind == am_kind::shutdown)
         return;
 
+      const auto caller = static_cast<std::size_t> (hdr.caller_image - 1);
       char *payload = server + header_bytes;
       if (header_bytes + hdr.payload_size > buffer_size)
         fatal ("request of %lu bytes from image %d exceeds the "
@@ -164,9 +203,37 @@ serve ()
                           progress_queue, GASPI_BLOCK));
           CAF_GASPI_CHECK (gaspi_wait (progress_queue, GASPI_BLOCK));
         }
-      const am_buffer reply
-          = am_handle (kind, hdr.caller_image, payload, hdr.payload_size);
-      send_reply (hdr, reply);
+
+      if (kind == part_append)
+        {
+          assembling[caller].insert (assembling[caller].end (), payload,
+                                     payload + hdr.payload_size);
+          send_reply_part (hdr, 0, 0, nullptr, 0);
+          continue;
+        }
+      if (kind == part_fetch)
+        {
+          std::uint64_t offset = 0;
+          std::memcpy (&offset, payload, sizeof offset);
+          const am_buffer &r = pending_reply[caller];
+          const std::size_t n
+              = std::min (reply_room (hdr), r.size () - offset);
+          send_reply_part (hdr, r.size (), offset, r.data () + offset, n);
+          if (offset + n == r.size ())
+            pending_reply[caller] = am_buffer ();
+          continue;
+        }
+      if ((hdr.flags & flag_assembled) != 0)
+        {
+          /* vector storage is suitably aligned for the handler.  */
+          am_buffer whole = std::move (assembling[caller]);
+          assembling[caller] = am_buffer ();
+          send_reply (hdr, am_handle (kind, hdr.caller_image, whole.data (),
+                                      whole.size ()));
+          continue;
+        }
+      send_reply (
+          hdr, am_handle (kind, hdr.caller_image, payload, hdr.payload_size));
     }
 }
 
@@ -182,6 +249,8 @@ am_init ()
   gaspi_pointer_t ptr = nullptr;
   CAF_GASPI_CHECK (gaspi_segment_ptr (am_segment, &ptr));
   segment_base = static_cast<char *> (ptr);
+  assembling.resize (state.nranks);
+  pending_reply.resize (state.nranks);
   progress_thread = new std::thread (serve);
 }
 
@@ -230,39 +299,69 @@ am_call (gaspi_rank_t rank, am_kind kind, const am_buffer &payload)
     }
   const std::size_t base = area_offset (area);
   char *client = segment_base + base;
-  const std::size_t reply_rel = align_up (header_bytes + payload.size (), 64);
-  if (reply_rel + 64 > buffer_size)
-    fatal ("request of %lu bytes exceeds the communication buffer; "
-           "transfers this large are not supported yet",
-           static_cast<unsigned long> (payload.size ()));
 
-  am_header hdr{};
-  hdr.kind = static_cast<std::uint32_t> (kind);
-  hdr.caller_image = static_cast<int> (state.rank) + 1;
-  hdr.reply_notification = static_cast<std::uint32_t> (area);
-  hdr.payload_offset = base + header_bytes;
-  hdr.payload_size = payload.size ();
-  hdr.reply_offset = base + reply_rel;
-  hdr.reply_capacity = buffer_size - reply_rel;
-  if (!payload.empty ())
-    std::memcpy (client + header_bytes, payload.data (), payload.size ());
-  std::memcpy (client, &hdr, sizeof hdr);
+  /* One message: header + payload, wait for the reply part.  */
+  const auto transact = [&] (am_kind k, std::uint32_t flags, const char *data,
+                             std::size_t size) -> reply_header {
+    const std::size_t reply_rel = align_up (header_bytes + size, 64);
+    am_header hdr{};
+    hdr.kind = static_cast<std::uint32_t> (k);
+    hdr.caller_image = static_cast<int> (state.rank) + 1;
+    hdr.reply_notification = static_cast<std::uint32_t> (area);
+    hdr.flags = flags;
+    hdr.payload_offset = base + header_bytes;
+    hdr.payload_size = size;
+    hdr.reply_offset = base + reply_rel;
+    hdr.reply_capacity = buffer_size - reply_rel;
+    if (size > 0)
+      std::memcpy (client + header_bytes, data, size);
+    std::memcpy (client, &hdr, sizeof hdr);
+    CAF_GASPI_CHECK (gaspi_passive_send (am_segment, base, rank, header_bytes,
+                                         GASPI_BLOCK));
+    const auto note = static_cast<gaspi_notification_id_t> (area);
+    gaspi_notification_id_t id = 0;
+    CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
+      return gaspi_notify_waitsome (am_segment, note, 1, &id, t);
+    }));
+    gaspi_notification_t value = 0;
+    CAF_GASPI_CHECK (gaspi_notify_reset (am_segment, id, &value));
+    reply_header rh{};
+    std::memcpy (&rh, client + reply_rel, sizeof rh);
+    return rh;
+  };
+  const auto reply_data = [&] (std::size_t size) {
+    return client + align_up (header_bytes + size, 64) + sizeof (reply_header);
+  };
 
-  CAF_GASPI_CHECK (
-      gaspi_passive_send (am_segment, base, rank, header_bytes, GASPI_BLOCK));
+  /* Large payloads go ahead in parts, leaving room for a reply.  */
+  const std::size_t max_part = buffer_size - header_bytes - 4096;
+  std::uint32_t flags = 0;
+  const char *data = payload.data ();
+  std::size_t size = payload.size ();
+  if (size > max_part)
+    {
+      for (std::size_t off = 0; off < size; off += max_part)
+        (void)transact (part_append, 0, data + off,
+                        std::min (max_part, size - off));
+      flags = flag_assembled;
+      data = nullptr;
+      size = 0;
+    }
 
-  const auto note = static_cast<gaspi_notification_id_t> (area);
-  gaspi_notification_id_t id = 0;
-  CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
-    return gaspi_notify_waitsome (am_segment, note, 1, &id, t);
-  }));
-  gaspi_notification_t value = 0;
-  CAF_GASPI_CHECK (gaspi_notify_reset (am_segment, id, &value));
-
-  std::uint64_t len = 0;
-  std::memcpy (&len, client + reply_rel, sizeof len);
-  const char *data = client + reply_rel + sizeof len;
-  return { data, data + len };
+  const reply_header first = transact (kind, flags, data, size);
+  am_buffer reply (first.total);
+  if (first.length > 0)
+    std::memcpy (reply.data (), reply_data (size), first.length);
+  /* Large replies come back in parts.  */
+  std::uint64_t got = first.length;
+  while (got < first.total)
+    {
+      const reply_header part = transact (
+          part_fetch, 0, reinterpret_cast<const char *> (&got), sizeof got);
+      std::memcpy (reply.data () + got, reply_data (sizeof got), part.length);
+      got += part.length;
+    }
+  return reply;
 }
 
 } // namespace caf_gaspi
