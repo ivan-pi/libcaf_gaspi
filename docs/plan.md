@@ -101,6 +101,21 @@ Not included: benchmarks (a separate driver program) and statistics
 
 ## Performance backlog (M8)
 
+Scheduled next, in this order, once PRs 4-6 are merged (measured with
+`bench/cafgbs.f90` against the GPI-2 micro-benchmarks, 2 images):
+
+1. RDMA fast path: plain contiguous coarray data goes by direct
+   `gaspi_write`/`gaspi_read` instead of a request to the target's
+   progress thread. An 8-byte put costs 30 µs on TCP (raw write 15 µs)
+   and 2.0 µs on libfabric shm (raw 0.4 µs) after PR 4.
+2. Large transfers: 512 KB still takes 300-380 µs against 40-65 µs raw
+   after PR 4's memcpy fast path; covered by 1 for contiguous data, and
+   by fewer copies and parts for the rest.
+3. Atomics: `ATOMIC_FETCH_ADD` and friends use a read plus a
+   compare-and-swap (2 network atomics); use one `gaspi_atomic_fetch_add`
+   where the 32-bit lane cannot carry into its neighbour.
+
+
 - Ideas from libcaf_shmem:
   - Local fast path: for coindexed access to the calling image, call the
     accessor in place instead of serialising a request (saves two
