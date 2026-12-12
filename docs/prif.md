@@ -20,10 +20,10 @@ document; this page records what is built.
 | `src/prif/prif_cfi.c` | Reads the compiler's `CFI_cdesc_t` for TYPE(*) collective arguments; built against that compiler's `ISO_Fortran_binding.h` |
 | `src/prif/libcaf_compat.cc` | Stand-in for libgfortran's FLUSH, so the library does not need libgfortran |
 
-Until the runtime is split into a compiler-neutral core, the library
-compiles the libcaf_gaspi sources a second time and the Fortran
-submodules call their `libcaf.h` entry points with C pointers and
-lengths only.
+The runtime (`src/`) is built once as an object library and linked into
+both libraries. Until its gfortran entry points move into a front end of
+their own (plan, P0 step 2), the Fortran submodules call those
+`libcaf.h` entry points with C pointers and lengths only.
 
 ## Design
 
@@ -31,10 +31,13 @@ lengths only.
   image); `prif_allocate` uses a non-symmetric heap in its own segment.
   At start-up every image publishes both segment base addresses, so an
   address from an indirect access translates into (segment, offset).
-- **Access.** `prif_get` / `prif_put` are `gaspi_read` / `gaspi_write`
-  through a 4 MiB staging segment, completed before returning; strided
-  transfers send one request per run of remote-contiguous elements. The
-  calling image uses `memcpy`.
+- **Access.** `prif_get` / `prif_put` are `gaspi_read` / `gaspi_write`,
+  completed before returning: directly when the local buffer is already
+  in a registered segment (a coarray, or `prif_allocate` memory),
+  otherwise through a 4 MiB staging segment. Strided puts post one list
+  element per run of remote-contiguous elements; a strided get whose
+  elements lie within a compact span reads the span with one request.
+  The calling image uses `memcpy`.
 - **Image numbers.** PRIF communication calls name initial-team images,
   so the GASPI rank is `image_num - 1`; `prif_initial_team_index`
   translates from the current team.
@@ -44,8 +47,8 @@ lengths only.
 - **Teams** are the runtime's teams; END TEAM frees the coarrays
   allocated in the team and runs their final procedures. The `*` upper
   cobound follows the size of the current team.
-- **CO_REDUCE** runs the runtime's reduction tree, calling the
-  compiler's operation wrapper on one pair of elements at a time.
+- **CO_REDUCE** runs the runtime's reduction tree, which calls the
+  compiler's operation wrapper once per chunk of elements.
 
 ## Status
 
@@ -62,15 +65,27 @@ nvfortran 26.11ng beta (`-Xflang -fcoarray`) adds events. LFortran
 (main, 0.69) lowers coindexed reads and writes and CHANGE TEAM, but not
 events, locks, CRITICAL or atomics.
 
+## Performance (2 images on one host, GPI-2 TCP device)
+
+| Operation | Time |
+|---|---|
+| `prif_put` 8 B | 16 µs |
+| `prif_put` 8 MiB, buffer in a coarray (zero-copy) | 0.81 ms |
+| `prif_put` 8 MiB, ordinary buffer (staged) | 2.0 ms |
+| `prif_get_strided`, 4096 doubles, stride 4 | 54 µs (was 23 ms) |
+| `prif_put_strided`, 4096 doubles, stride 4 | 26 ms |
+
 ## Known limitations
 
 - Remote completion: after `gaspi_wait` a write is complete locally;
   events, notify and unlock rely on GPI-2 delivering it before a later
   atomic, as libcaf_gaspi does. No lost update was seen with the TCP
   device.
-- Staging copies every put and get; zero-copy for buffers that are
-  already in the heap is planned (performance phase).
-- CO_REDUCE calls the operation wrapper per element.
+- Puts and gets from ordinary memory go through the staging segment;
+  registering large user buffers (with a cache) would avoid the copy.
+- Strided puts cost one GASPI request per run of remote-contiguous
+  elements (about 6 µs each with the TCP device). Unpacking on the
+  target would need an active message, like libcaf_gaspi's accessors.
 - The non-symmetric heap has a fixed size (a quarter of
   `CAF_GASPI_HEAP_SIZE`) until both heaps share one segment.
 - gfortran 16.2 bugs worked around: `module procedure` with a

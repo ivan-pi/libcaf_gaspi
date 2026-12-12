@@ -91,10 +91,6 @@ slot_ptr (std::size_t slot)
   return coll_base + (slot * slot_size);
 }
 
-/* Combine COUNT elements: DST = op (DST, SRC).  */
-using combiner
-    = std::function<void (char *dst, const char *src, std::size_t count)>;
-
 /* Post a message to RANK's SLOT: the first BYTES bytes of the staging
    slot, or only a notification if BYTES is 0.  The notification value
    carries the status: 1 + (0, or CAF_STAT_STOPPED_IMAGE /
@@ -539,6 +535,13 @@ user_combiner (const gfc_descriptor_t *a, user_op op, int flags)
 }
 
 } // namespace
+
+[[nodiscard]] int
+allreduce_current (char *data, std::size_t count, std::size_t elem,
+                   const combiner &combine)
+{
+  return allreduce (data, count, elem, combine);
+}
 
 void
 collectives_init ()

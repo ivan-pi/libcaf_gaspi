@@ -37,9 +37,14 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <ISO_Fortran_binding.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gfc_descriptor.h"
+
+#ifndef CFI_MAX_RANK
+#define CFI_MAX_RANK 15
+#endif
 
 typedef GFC_FULL_ARRAY_DESCRIPTOR (GFC_MAX_DIMENSIONS, void) gfc_full_t;
 
@@ -163,44 +168,46 @@ prif_gaspi_co_op (int op, CFI_cdesc_t *a, int result_image, int *stat,
   return 0;
 }
 
-/* CO_REDUCE.  The runtime's reduction combines elements of a character
-   type with a user operation of the form
-     op (result, len, x, y, len_x, len_y)
-   with RESULT == X, so a character descriptor carries elements of any
-   size.  The trampoline calls the PRIF operation wrapper on one pair,
-   keeping the result in X (ARG2_AND_OUT).  */
+/* CO_REDUCE: the elements are gathered into a contiguous buffer (when
+   A is not contiguous already), reduced by the runtime's reduction
+   tree, which calls the PRIF operation wrapper once per chunk, and
+   copied back on the images that take the result.  */
 
 typedef void (*prif_op_wrapper) (void *arg1, void *arg2_and_out, size_t count,
                                  void *cdata);
 
-void _gfortran_caf_co_reduce (void *, void *(*)(void *, void *), int, int,
-                              int *, char *, int, size_t);
+int prif_gaspi_co_reduce_buffer (void *data, size_t count, size_t elem,
+                                 prif_op_wrapper op, void *cdata,
+                                 int result_image, int *stat, char *errmsg,
+                                 size_t errmsg_len);
 
-static _Thread_local prif_op_wrapper current_op;
-static _Thread_local void *current_cdata;
-
+/* Copy the elements of A, in array element order, to BUF (TO_BUF) or
+   from BUF back to A.  */
 static void
-reduce_trampoline (char *result, size_t len, char *x, const char *y,
-                   size_t len_x, size_t len_y)
+copy_elements (const CFI_cdesc_t *a, char *buf, int to_buf)
 {
-  (void)result;
-  (void)len;
-  (void)len_x;
-  (void)len_y;
-  current_op ((void *)y, x, 1, current_cdata);
-}
-
-static void
-co_reduce (gfc_full_t *d, prif_op_wrapper op, void *cdata, int result_image,
-           int *stat, char *errmsg, size_t errmsg_len)
-{
-  current_op = op;
-  current_cdata = cdata;
-  _gfortran_caf_co_reduce (
-      d, (void *(*)(void *, void *)) (void (*) (void))reduce_trampoline, 0,
-      result_image, stat, errmsg, (int)d->dtype.elem_len, errmsg_len);
-  current_op = NULL;
-  current_cdata = NULL;
+  const size_t elem = (size_t)a->elem_len;
+  ptrdiff_t idx[CFI_MAX_RANK] = { 0 };
+  size_t n = 1;
+  for (int i = 0; i < a->rank; ++i)
+    n *= (size_t)a->dim[i].extent;
+  for (size_t k = 0; k < n; ++k)
+    {
+      ptrdiff_t off = 0;
+      for (int i = 0; i < a->rank; ++i)
+        off += idx[i] * (ptrdiff_t)a->dim[i].sm;
+      char *p = (char *)a->base_addr + off;
+      if (to_buf)
+        memcpy (buf + (k * elem), p, elem);
+      else
+        memcpy (p, buf + (k * elem), elem);
+      for (int i = 0; i < a->rank; ++i)
+        {
+          if (++idx[i] < (ptrdiff_t)a->dim[i].extent)
+            break;
+          idx[i] = 0;
+        }
+    }
 }
 
 void
@@ -208,9 +215,30 @@ prif_gaspi_co_reduce (CFI_cdesc_t *a, prif_op_wrapper op, void *cdata,
                       int result_image, int *stat, char *errmsg,
                       size_t errmsg_len)
 {
-  gfc_full_t d;
-  to_gfc (a, BT_CHARACTER, &d);
-  co_reduce (&d, op, cdata, result_image, stat, errmsg, errmsg_len);
+  const size_t elem = (size_t)a->elem_len;
+  size_t n = 1;
+  int contiguous = 1;
+  for (int i = 0; i < a->rank; ++i)
+    {
+      if ((size_t)a->dim[i].sm != n * elem)
+        contiguous = 0;
+      n *= (size_t)a->dim[i].extent;
+    }
+  if (contiguous || n == 0)
+    {
+      (void)prif_gaspi_co_reduce_buffer (a->base_addr, n, elem, op, cdata,
+                                         result_image, stat, errmsg,
+                                         errmsg_len);
+      return;
+    }
+  char *buf = malloc (n * elem);
+  if (buf == NULL)
+    abort ();
+  copy_elements (a, buf, 1);
+  if (prif_gaspi_co_reduce_buffer (buf, n, elem, op, cdata, result_image, stat,
+                                   errmsg, errmsg_len))
+    copy_elements (a, buf, 0);
+  free (buf);
 }
 
 void
@@ -218,16 +246,6 @@ prif_gaspi_co_reduce_bytes (void *p, size_t elem, size_t count,
                             prif_op_wrapper op, void *cdata, int result_image,
                             int *stat, char *errmsg, size_t errmsg_len)
 {
-  gfc_full_t d;
-  memset (&d, 0, sizeof d);
-  d.base_addr = p;
-  d.dtype.elem_len = elem;
-  d.dtype.rank = 1;
-  d.dtype.type = BT_CHARACTER;
-  d.span = (index_type)elem;
-  d.dim[0]._stride = 1;
-  d.dim[0].lower_bound = 1;
-  d.dim[0]._ubound = (index_type)count;
-  d.offset = (size_t)-1;
-  co_reduce (&d, op, cdata, result_image, stat, errmsg, errmsg_len);
+  (void)prif_gaspi_co_reduce_buffer (p, count, elem, op, cdata, result_image,
+                                     stat, errmsg, errmsg_len);
 }
