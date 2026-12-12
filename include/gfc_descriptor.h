@@ -85,6 +85,19 @@ typedef struct dtype_type
 
 typedef GFC_ARRAY_DESCRIPTOR (void) gfc_array_void;
 
+#define GFC_MAX_DIMENSIONS 15
+
+/* Descriptor with room for any rank.  */
+#define GFC_FULL_ARRAY_DESCRIPTOR(r, type)                                    \
+  struct                                                                      \
+  {                                                                           \
+    type *base_addr;                                                          \
+    size_t offset;                                                            \
+    dtype_type dtype;                                                         \
+    index_type span;                                                          \
+    descriptor_dimension dim[r];                                              \
+  }
+
 #define GFC_DESCRIPTOR_RANK(desc) ((desc)->dtype.rank)
 #define GFC_DESCRIPTOR_TYPE(desc) ((desc)->dtype.type)
 #define GFC_DESCRIPTOR_SIZE(desc) ((desc)->dtype.elem_len)
