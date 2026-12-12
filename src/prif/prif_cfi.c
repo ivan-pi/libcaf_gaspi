@@ -82,7 +82,7 @@ to_gfc (const CFI_cdesc_t *a, int bt, gfc_full_t *d)
 {
   memset (d, 0, sizeof *d);
   d->base_addr = a->base_addr;
-  d->dtype.elem_len = a->elem_len;
+  d->dtype.elem_len = (size_t)a->elem_len; /* int64_t in LFortran */
   d->dtype.rank = (signed char)a->rank;
   d->dtype.type = (signed char)bt;
   /* Strides in elements when the byte strides allow it, otherwise in

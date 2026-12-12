@@ -78,9 +78,7 @@ endif()
 
 include(cmake/Warnings.cmake)
 
-if(CAF_GASPI_GFORTRAN_ABI)
-  add_subdirectory(src)
-endif()
+add_subdirectory(src)
 if(CAF_GASPI_PRIF)
   add_subdirectory(src/prif)
 endif()
