@@ -183,12 +183,9 @@ sync_init ()
     fatal ("GPI-2 supports only %u notifications, fewer than images",
            static_cast<unsigned> (max_notifications));
   (void)create_segment (sync_segment, 64, GASPI_MEM_INITIALIZED);
-  for (std::size_t c = 0; c < num_channels; ++c)
-    {
-      counts.sent[c].assign (state.nranks, 0);
-      counts.seen[c].assign (state.nranks, 0);
-      counts.consumed[c].assign (state.nranks, 0);
-    }
+  for (auto *per_channel : { &counts.sent, &counts.seen, &counts.consumed })
+    for (auto &per_rank : *per_channel)
+      per_rank.assign (state.nranks, 0);
 }
 
 int
