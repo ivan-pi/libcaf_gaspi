@@ -73,7 +73,9 @@ flags=(-cpp -O0
        -I"$c/include" -I"$j/include" -I"$a/include" -I"$c/test"
        -I"$out_dir")
 case "$("$fc" --version 2>&1 | head -1)" in
-  *GNU*) flags+=(-ffree-line-length-none) ;;
+  # The harness passes internal procedures around; heap trampolines let
+  # it run where the stack is not executable (e.g. GitHub's runners).
+  *GNU*) flags+=(-ffree-line-length-none -ftrampoline-impl=heap) ;;
 esac
 
 files=("$a/src/assert_m.F90" "$j/src/julienne_m.F90" "$j"/src/julienne/*.F90
@@ -81,7 +83,9 @@ files=("$a/src/assert_m.F90" "$j/src/julienne_m.F90" "$j"/src/julienne/*.F90
 libs=()
 if [ -n "$prif_build" ]; then
   flags+=(-I"$prif_build/src/prif/mod")
-  libs=(-L"$prif_build/lib" -lprif_gaspi -Wl,-rpath,"$prif_build/lib")
+  # A non-executable stack, as on CI runners, also when run locally.
+  libs=(-L"$prif_build/lib" -lprif_gaspi -Wl,-rpath,"$prif_build/lib"
+        -Wl,-z,noexecstack)
 else
   echo "build-caffeine-tests.sh: -p PRIF_BUILD_DIR is required" >&2
   exit 2
