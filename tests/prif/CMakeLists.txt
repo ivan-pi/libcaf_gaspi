@@ -19,6 +19,15 @@ set(CAF_PRIF_COARRAY_FLAGS "${prif_coarray_default}" CACHE STRING
 option(CAF_PRIF_CAFFEINE_TESTS
   "Fetch Caffeine's PRIF test suite (pinned commit) and run it" OFF)
 
+# LFortran needs llvm-dwarfdump (from its own environment) to link with
+# -g; the test programs do without debug information.
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "LFortran")
+  foreach(config DEBUG RELWITHDEBINFO)
+    string(REGEX REPLACE "(^| )-g( |$)" " " CMAKE_Fortran_FLAGS_${config}
+      "${CMAKE_Fortran_FLAGS_${config}}")
+  endforeach()
+endif()
+
 # prif_test(NAME SOURCE [COARRAY] [IMAGES n...])
 function(prif_test name source)
   cmake_parse_arguments(T "COARRAY" "" "IMAGES" ${ARGN})
@@ -38,7 +47,9 @@ function(prif_test name source)
   endif()
   if(CMAKE_Fortran_COMPILER_ID STREQUAL "LFortran")
     target_compile_options(prif_${name} PRIVATE --separate-compilation)
-    target_link_options(prif_${name} PRIVATE --separate-compilation)
+    # LFortran links with clang by default, which need not be on PATH.
+    target_link_options(prif_${name} PRIVATE --separate-compilation
+      --linker=gcc)
   endif()
   foreach(n IN LISTS T_IMAGES)
     add_test(NAME prif.${name}.np${n}

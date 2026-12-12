@@ -4,18 +4,9 @@
 # of this build (gfortran, flang or LFortran), because .mod files and
 # the names of module procedures are specific to each compiler.
 #
-# Until the runtime is split into a compiler-neutral core (plan, P0) it
-# compiles the C++ sources of libcaf_gaspi a second time, without the
-# parts that need libgfortran.
-
-set(prif_runtime_sources accessor am atomics collectives error heap init
-  locks register rma status sync teams)
-list(TRANSFORM prif_runtime_sources PREPEND ${PROJECT_SOURCE_DIR}/src/)
-list(TRANSFORM prif_runtime_sources APPEND .cc)
+# The runtime objects (src/) are shared with libcaf_gaspi.
 
 add_library(prif_gaspi SHARED
-  ${prif_runtime_sources}
-  libcaf_compat.cc
   prif_access_s.F90
   prif_cfi.c
   prif.F90
@@ -38,6 +29,8 @@ set_target_properties(prif_gaspi PROPERTIES
 
 target_include_directories(prif_gaspi SYSTEM
   PRIVATE ${PROJECT_SOURCE_DIR}/include ${GPI2_INCLUDE_DIRS})
+set_target_properties(prif_gaspi PROPERTIES
+  INTERPROCEDURAL_OPTIMIZATION ${CAF_GASPI_RUNTIME_IPO})
 target_include_directories(prif_gaspi
   INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/mod>)
 # prif_cfi.c reads the Fortran compiler's C descriptors, so it needs that
@@ -59,8 +52,7 @@ if(NOT CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     INCLUDE_DIRECTORIES "${PRIF_CFI_INCLUDE_DIR}")
 endif()
 
-target_link_libraries(prif_gaspi PRIVATE ${GPI2_LIBRARY_SELECTED}
-  Threads::Threads rt)
+target_link_libraries(prif_gaspi PRIVATE caf_gaspi_runtime)
 
 caf_gaspi_warnings(prif_gaspi)
 
