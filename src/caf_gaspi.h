@@ -151,6 +151,27 @@ count_elements (const gfc_descriptor_t *d)
   return n;
 }
 
+/* Bytes between consecutive elements of D for a stride of 1.
+
+   gfortran 16 leaves the span (and the offset) of the rank-1
+   descriptor it builds for each allocatable array component in
+   CO_BROADCAST uninitialised (trans-array.cc, BCAST_ALLOC_COMP), so a
+   span is trusted only if it is consistent: at least the element size
+   and, for lower bound 1 and stride 1, with the offset -1 that every
+   such descriptor made by gfortran has.  Otherwise the elements are
+   taken to be contiguous.  */
+[[nodiscard]] inline index_type
+element_span (const gfc_descriptor_t *d)
+{
+  const auto elem = static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d));
+  if (d->span < elem)
+    return elem;
+  if (GFC_DESCRIPTOR_RANK (d) == 1 && d->dim[0].lower_bound == 1
+      && d->dim[0]._stride == 1 && d->offset != static_cast<std::size_t> (-1))
+    return elem;
+  return d->span;
+}
+
 /* Call F with the address of every element of D in array element order.
  */
 template <typename F>
@@ -164,9 +185,7 @@ for_each_element (const gfc_descriptor_t *d, F f)
       f (base);
       return;
     }
-  const index_type span
-      = d->span != 0 ? d->span
-                     : static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d));
+  const index_type span = element_span (d);
   std::array<index_type, GFC_MAX_DIMENSIONS> extent{};
   std::array<index_type, GFC_MAX_DIMENSIONS> stride{};
   const auto r = static_cast<std::size_t> (rank);
@@ -202,8 +221,7 @@ is_contiguous (const gfc_descriptor_t *d)
 {
   if (GFC_DESCRIPTOR_RANK (d) == 0)
     return true;
-  if (d->span != 0
-      && d->span != static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d)))
+  if (element_span (d) != static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d)))
     return false;
   index_type expected = 1;
   for (int i = 0; i < GFC_DESCRIPTOR_RANK (d); ++i)
