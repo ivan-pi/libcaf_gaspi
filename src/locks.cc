@@ -71,6 +71,14 @@ word_offset (caf_token_t token, size_t index)
          + (index * sizeof (gaspi_atomic_value_t));
 }
 
+/* The image holding the lock or event variable has failed.  */
+void
+report_failed (const char *what, int *stat, char *errmsg, size_t errmsg_len)
+{
+  report_errorf (CAF_STAT_FAILED_IMAGE, stat, errmsg, errmsg_len,
+                 "%s: the image holding the variable has failed", what);
+}
+
 /* Back off between polls of a remote word.  */
 void
 pause (unsigned attempt)
@@ -103,7 +111,13 @@ _gfortran_caf_lock (caf_token_t token, size_t index, int image_index,
   bool took_over = false;
   for (unsigned attempt = 0;; ++attempt)
     {
-      const gaspi_atomic_value_t old = heap_compare_swap (off, rank, 0, me);
+      const auto seen = heap_compare_swap (off, rank, 0, me);
+      if (!seen)
+        {
+          report_failed ("LOCK", stat, errmsg, errmsg_len);
+          return;
+        }
+      const gaspi_atomic_value_t old = *seen;
       if (old == 0)
         {
           if (acquired_lock != nullptr)
@@ -169,7 +183,13 @@ _gfortran_caf_unlock (caf_token_t token, size_t index, int image_index,
   wait_all_queues ();
   const gaspi_offset_t off = word_offset (token, index);
   const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
-  const gaspi_atomic_value_t old = heap_compare_swap (off, rank, me, 0);
+  const auto seen = heap_compare_swap (off, rank, me, 0);
+  if (!seen)
+    {
+      report_failed ("UNLOCK", stat, errmsg, errmsg_len);
+      return;
+    }
+  const gaspi_atomic_value_t old = *seen;
   if (old == me)
     set_success (stat, errmsg, errmsg_len);
   else if (old == 0)
@@ -192,8 +212,10 @@ _gfortran_caf_event_post (caf_token_t token, size_t index, int image_index,
   /* Segment ordering: our earlier accesses happen before the post.  */
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
-  (void)heap_fetch_add (word_offset (token, index), rank, 1);
-  set_success (stat, errmsg, errmsg_len);
+  if (!heap_fetch_add (word_offset (token, index), rank, 1))
+    report_failed ("EVENT POST", stat, errmsg, errmsg_len);
+  else
+    set_success (stat, errmsg, errmsg_len);
 }
 
 extern "C" void
@@ -205,7 +227,9 @@ _gfortran_caf_event_wait (caf_token_t token, size_t index, int until_count,
       = static_cast<gaspi_atomic_value_t> (until_count > 0 ? until_count : 1);
   for (unsigned attempt = 0;; ++attempt)
     {
-      const gaspi_atomic_value_t count = heap_fetch_add (off, state.rank, 0);
+      /* Atomics on this image's own memory cannot fail.  */
+      const gaspi_atomic_value_t count
+          = heap_fetch_add (off, state.rank, 0).value_or (0);
       if (count >= need)
         {
           /* Subtract NEED; only this image waits on its own events, so
@@ -227,7 +251,12 @@ _gfortran_caf_event_query (caf_token_t token, size_t index, int image_index,
   if (!target_rank (token, image_index, &rank, "EVENT_QUERY", stat, nullptr,
                     0))
     return;
-  *count = static_cast<int> (
-      heap_fetch_add (word_offset (token, index), rank, 0));
+  const auto value = heap_fetch_add (word_offset (token, index), rank, 0);
+  if (!value)
+    {
+      report_failed ("EVENT_QUERY", stat, nullptr, 0);
+      return;
+    }
+  *count = static_cast<int> (*value);
   set_success (stat, nullptr, 0);
 }

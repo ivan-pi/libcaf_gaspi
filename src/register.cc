@@ -27,6 +27,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <cstdlib>
 #include <cstring>
+#include <unordered_set>
 
 namespace caf_gaspi
 {
@@ -73,6 +74,10 @@ bytes_for (std::size_t size, caf_register_t type)
     }
 }
 
+/* Tokens of allocatable components of derived-type coarrays (those
+   registered with CAF_REGTYPE_COARRAY_ALLOC_REGISTER_ONLY).  */
+std::unordered_set<const token_data *> component_tokens;
+
 } // namespace
 
 } // namespace caf_gaspi
@@ -87,6 +92,17 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
   /* Static coarrays are registered from a constructor that runs before
      main calls _gfortran_caf_init.  */
   start_runtime ();
+
+  /* gfortran 16 also uses CAF_REGTYPE_COARRAY_ALLOC for a component when
+     an intrinsic assignment allocates it, or a deep copy of a derived
+     type coarray does; only this image allocates then, with a size of
+     its own, so it must not come from the symmetric heap (nor
+     synchronise when it is deallocated).  The component's token was
+     registered before, which tells such a call from the allocation of
+     a coarray.  */
+  if (type == CAF_REGTYPE_COARRAY_ALLOC
+      && component_tokens.contains (to_token (*token)))
+    type = CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY;
 
   token_data *const tok = [&] {
     if (type == CAF_REGTYPE_COARRAY_ALLOC_ALLOCATE_ONLY)
@@ -129,6 +145,7 @@ _gfortran_caf_register (size_t size, caf_register_t type, caf_token_t *token,
     {
       tok->local = nullptr;
       tok->owning = false;
+      component_tokens.insert (tok);
     }
   else if (type == CAF_REGTYPE_COARRAY_MAP_EXISTING)
     {
@@ -177,6 +194,12 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
   else if (tok->owning)
     std::free (tok->local);
 
+  /* Mark the variable deallocated, unless the descriptor no longer
+     describes this memory: MOVE_ALLOC hands the token to another
+     variable without telling the library, and the descriptor recorded
+     at registration may be that of a variable allocated since.  */
+  if (tok->desc != nullptr && GFC_DESCRIPTOR_DATA (tok->desc) == tok->local)
+    GFC_DESCRIPTOR_DATA (tok->desc) = nullptr;
   tok->local = nullptr;
   tok->owning = false;
   tok->in_heap = false;
@@ -186,11 +209,9 @@ _gfortran_caf_deregister (caf_token_t *token, caf_deregister_t type, int *stat,
       std::erase (v, tok);
       tok->team = nullptr;
     }
-  if (tok->desc != nullptr)
-    GFC_DESCRIPTOR_DATA (tok->desc) = nullptr;
-
   if (type == CAF_DEREGTYPE_COARRAY_DEREGISTER)
     {
+      component_tokens.erase (tok);
       delete tok;
       *token = nullptr;
     }
