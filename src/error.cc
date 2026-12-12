@@ -34,6 +34,9 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <cstdlib>
 #include <cstring>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 namespace caf_gaspi
 {
 
@@ -105,8 +108,18 @@ terminate_all (int exit_code)
   std::fflush (stdout);
   std::fflush (stderr);
   /* Under cafrun the launcher terminates the remaining images and
-     reports EXIT_CODE.  Otherwise (e.g. gaspi_run) bring them down
-     ourselves so that no image hangs in a barrier.  */
+     reports EXIT_CODE; the marker file tells it that this is an error
+     termination, which the exit status alone cannot (ERROR STOP 0, or
+     codes from 128 that look like a signal).  Otherwise (e.g. gaspi_run)
+     bring the images down ourselves so that no image hangs in a
+     barrier.  */
+  if (const char *marker = std::getenv ("CAF_GASPI_ABORT_FILE");
+      marker != nullptr && state.under_cafrun)
+    {
+      const int fd = open (marker, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+      if (fd >= 0)
+        close (fd);
+    }
   if (state.initialized && !state.finalized && !state.under_cafrun)
     for (gaspi_rank_t r = 0; r < state.nranks; ++r)
       if (r != state.rank)

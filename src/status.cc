@@ -41,6 +41,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
+#include <vector>
 
 namespace caf_gaspi
 {
@@ -110,6 +111,20 @@ check_alive (gaspi_rank_t rank)
       return false;
     }
   return true;
+}
+
+bool
+unreachable_peer_failed ()
+{
+  std::vector<gaspi_state_t> states (state.nranks, GASPI_STATE_HEALTHY);
+  if (gaspi_state_vec_get (states.data ()) != GASPI_SUCCESS)
+    return false;
+  bool failed = false;
+  for (gaspi_rank_t r = 0; r < state.nranks; ++r)
+    if (r != state.rank && states[r] == GASPI_STATE_CORRUPT
+        && !check_alive (r))
+      failed = true;
+  return failed;
 }
 
 bool
@@ -224,13 +239,20 @@ _gfortran_caf_fail_image (void)
      callers), but the process stays until every other image has
      stopped or failed: GPI-2 1.8.0's TCP device can abort surviving
      processes (double free) when a peer's connections vanish.  Exit
-     status 0 so that cafrun keeps the other images running.  */
+     status 0 so that cafrun keeps the other images running.  An image
+     that dies without announcing it is found by pinging, once a
+     second.  */
+  auto last_ping = std::chrono::steady_clock::now ();
   for (;;)
     {
+      const auto now = std::chrono::steady_clock::now ();
+      const bool ping = now - last_ping > std::chrono::seconds (1);
+      if (ping)
+        last_ping = now;
       bool others_running = false;
       for (gaspi_rank_t r = 0; r < state.nranks; ++r)
-        others_running
-            = others_running || (r != state.rank && image_state (r) == 0);
+        if (r != state.rank && image_state (r) == 0)
+          others_running = !ping || check_alive (r) || others_running;
       if (!others_running)
         break;
       const timespec pause{ .tv_sec = 0, .tv_nsec = 2000000 };

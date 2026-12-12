@@ -246,8 +246,8 @@ _gfortran_caf_change_team (caf_team_t team, int *stat, char *errmsg,
     }
   t->parent = current_team;
   current_team = t;
-  team_barrier (*t);
-  set_success (stat, errmsg, errmsg_len);
+  finish_sync_if_stat (team_sync (*t), "CHANGE TEAM", stat, errmsg,
+                       errmsg_len);
 }
 
 extern "C" void
@@ -268,10 +268,10 @@ _gfortran_caf_end_team (int *stat, char *errmsg, size_t errmsg_len)
       _gfortran_caf_deregister (&tok, CAF_DEREGTYPE_COARRAY_DEALLOCATE_ONLY,
                                 nullptr, nullptr, 0);
     }
-  team_barrier (*t);
+  const int st = team_sync (*t);
   current_team = t->parent;
   t->parent = nullptr;
-  set_success (stat, errmsg, errmsg_len);
+  finish_sync_if_stat (st, "END TEAM", stat, errmsg, errmsg_len);
 }
 
 extern "C" void

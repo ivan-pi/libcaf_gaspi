@@ -110,11 +110,14 @@ post (gaspi_rank_t rank, std::size_t slot, std::uint64_t status,
     return GASPI_SUCCESS;
   const auto id = static_cast<gaspi_notification_id_t> (slot);
   const auto value = static_cast<gaspi_notification_t> (1 + status);
-  if (bytes == 0)
-    return gaspi_notify (coll_segment, rank, id, value, main_queue, 5000);
-  return gaspi_write_notify (coll_segment, send_slot * slot_size, rank,
-                             coll_segment, slot * slot_size, bytes, id, value,
-                             main_queue, 5000);
+  /* Waiting for a full queue leaves the staging slot alone.  */
+  return post_request ([&] {
+    if (bytes == 0)
+      return gaspi_notify (coll_segment, rank, id, value, main_queue, 5000);
+    return gaspi_write_notify (coll_segment, send_slot * slot_size, rank,
+                               coll_segment, slot * slot_size, bytes, id,
+                               value, main_queue, 5000);
+  });
 }
 
 /* Send the same message (see post) to each of RANKS: stage DATA once,
@@ -185,13 +188,17 @@ allreduce (char *data, std::size_t count, std::size_t elem,
   const auto me = static_cast<std::size_t> (t.index);
   if (n == 1)
     return 0;
+  /* A zero-size array still synchronises, as for any collective: send
+     one byte, which is not combined.  */
   static char dummy = 0;
+  static const combiner none = [] (char *, const char *, std::size_t) {};
+  const combiner *op = &combine;
   if (count == 0)
     {
-      /* Still synchronise, as for any collective.  */
       count = 1;
       elem = 1;
       data = &dummy;
+      op = &none;
     }
   if (elem > slot_size)
     fatal ("collective on elements of %zu bytes is not supported", elem);
@@ -223,7 +230,7 @@ allreduce (char *data, std::size_t count, std::size_t elem,
               if (cst != 0)
                 st = std::max (st, cst);
               else if (st == 0)
-                combine (chunk, in, m);
+                (*op) (chunk, in, m);
             }
         }
       /* Broadcast back down the same tree, with the root's status.  */
