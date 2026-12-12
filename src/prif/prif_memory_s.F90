@@ -21,33 +21,16 @@
 ! see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 ! <http://www.gnu.org/licenses/>.
 
-! A coarray handle points to a descriptor (cobounds and the offset of
-! its data) that points to the allocation (symmetric heap offset, size,
-! final_proc, context data).  Aliases share the allocation.  The
-! cobound arithmetic is done here; the C side (prif_runtime.cc) only
-! allocates and moves bytes.
+! The descriptor types are in prif_common_s.  The cobound arithmetic is
+! done here; the C side (prif_runtime.cc) only allocates and moves
+! bytes.
 !
 ! Teams are not supported yet: the current team is the initial team.
 
 submodule (prif:prif_common_s) prif_memory_s
-  use, intrinsic :: iso_c_binding, only: c_associated, c_f_pointer, &
-      c_f_procpointer, c_funloc, c_null_funptr
+  use, intrinsic :: iso_c_binding, only: c_associated, c_f_procpointer, &
+      c_funloc, c_null_funptr
   implicit none
-
-  type :: allocation
-    integer(c_int64_t) :: heap_offset = 0
-    integer(c_size_t) :: size = 0
-    type(c_ptr) :: local = c_null_ptr
-    type(c_funptr) :: final_proc = c_null_funptr
-    type(c_ptr) :: context = c_null_ptr
-  end type allocation
-
-  type :: descriptor
-    type(allocation), pointer :: alloc => null()
-    integer(c_size_t) :: data_offset = 0
-    integer(c_int64_t), allocatable :: lco(:), uco(:)
-    logical :: alias = .false.
-  end type descriptor
 
   interface
     function c_heap_alloc(size, offset) result(p) &
@@ -76,33 +59,9 @@ submodule (prif:prif_common_s) prif_memory_s
       integer(c_int) :: bad
     end function c_local_free
 
-    function c_heap_address(image, offset) result(addr) &
-        bind(C, name='prif_gaspi_heap_address')
-      import :: c_int, c_int64_t, c_intptr_t
-      integer(c_int), value :: image
-      integer(c_int64_t), value :: offset
-      integer(c_intptr_t) :: addr
-    end function c_heap_address
-
-    function c_transfer(put, image, remote, buffer, size) result(status) &
-        bind(C, name='prif_gaspi_transfer')
-      import :: c_int, c_intptr_t, c_ptr, c_size_t
-      integer(c_int), value :: put, image
-      integer(c_intptr_t), value :: remote
-      type(c_ptr), value :: buffer
-      integer(c_size_t), value :: size
-      integer(c_int) :: status
-    end function c_transfer
   end interface
 
 contains
-
-  ! The descriptor behind HANDLE.
-  function desc(handle) result(d)
-    type(prif_coarray_handle), intent(in) :: handle
-    type(descriptor), pointer :: d
-    call c_f_pointer(handle%info, d)
-  end function desc
 
   ! Cobounds for a coarray of corank SIZE(LCO) over N images; UCO may
   ! omit the last upper cobound (the '*').
@@ -150,40 +109,6 @@ contains
     n = caf_num_images(c_null_ptr, c_null_ptr)
   end function num_images_now
 
-  ! Address of byte OFFSET of the coarray of D on initial-team IMAGE.
-  function remote_address(d, image, offset) result(addr)
-    type(descriptor), intent(in) :: d
-    integer(c_int), intent(in) :: image
-    integer(c_size_t), intent(in) :: offset
-    integer(c_intptr_t) :: addr
-    addr = c_heap_address(image, d%alloc%heap_offset) &
-        + int(d%data_offset + offset, c_intptr_t)
-  end function remote_address
-
-  ! Report STATUS of a transfer (0, a libcaf STAT value or -1).
-  subroutine transferred(status, what, stat, errmsg, errmsg_alloc)
-    integer(c_int), intent(in) :: status
-    character(len=*), intent(in) :: what
-    integer(c_int), intent(out), optional :: stat
-    character(len=*), intent(inout), optional :: errmsg
-    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    character(len=:), allocatable :: msg
-    if (present(stat)) stat = prif_stat(status)
-    if (status == 0) return
-    select case (prif_stat(status))
-    case (PRIF_STAT_FAILED_IMAGE)
-      msg = what // ': image has failed'
-    case (PRIF_STAT_STOPPED_IMAGE)
-      msg = what // ': image has stopped'
-    case default
-      msg = what // ': address not allocated by prif'
-      if (present(stat)) stat = 1
-    end select
-    if (.not. present(stat)) error stop msg
-    if (present(errmsg)) errmsg = msg
-    if (present(errmsg_alloc)) errmsg_alloc = msg
-  end subroutine transferred
-
   ! Out-of-memory or other allocation failure.
   subroutine alloc_failed(what, stat, errmsg, errmsg_alloc)
     character(len=*), intent(in) :: what
@@ -227,7 +152,8 @@ contains
     a%heap_offset = offset
     a%size = size_in_bytes
     a%local = p
-    if (associated(final_proc)) a%final_proc = c_funloc(final_proc)
+    if (associated(final_proc)) &
+        a%final_proc = transfer(c_funloc(final_proc), 0_c_intptr_t)
     allocate (d)
     d%alloc => a
     call set_cobounds(d, lcobounds, ucobounds, num_images_now())
@@ -285,8 +211,8 @@ contains
     end if
     do i = 1, size(coarray_handles)
       d => desc(coarray_handles(i))
-      if (c_associated(d%alloc%final_proc)) then
-        call c_f_procpointer(d%alloc%final_proc, fp)
+      if (d%alloc%final_proc /= 0) then
+        call c_f_procpointer(transfer(d%alloc%final_proc, c_null_funptr), fp)
         call fp(coarray_handles(i))
       end if
     end do

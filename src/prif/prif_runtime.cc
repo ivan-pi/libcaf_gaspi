@@ -299,3 +299,333 @@ prif_gaspi_transfer (int put, int image, std::intptr_t remote, void *buffer,
   return transfer (put != 0, rank, seg, off, static_cast<char *> (buffer),
                    size);
 }
+
+/* Strided transfers.  */
+
+namespace
+{
+
+/* Byte offsets of the RANK-dimensional region with EXTENT and STRIDE,
+   first dimension fastest.  */
+[[nodiscard]] std::vector<std::ptrdiff_t>
+element_offsets (const std::ptrdiff_t *stride, const std::size_t *extent,
+                 int rank)
+{
+  std::size_t n = 1;
+  for (int i = 0; i < rank; ++i)
+    n *= extent[i];
+  std::vector<std::ptrdiff_t> offs;
+  offs.reserve (n);
+  if (n == 0)
+    return offs;
+  std::vector<std::size_t> idx (static_cast<std::size_t> (rank), 0);
+  std::ptrdiff_t off = 0;
+  for (std::size_t k = 0; k < n; ++k)
+    {
+      offs.push_back (off);
+      for (int i = 0; i < rank; ++i)
+        {
+          const auto u = static_cast<std::size_t> (i);
+          if (++idx[u] < extent[i])
+            {
+              off += stride[i];
+              break;
+            }
+          off -= stride[i] * static_cast<std::ptrdiff_t> (extent[i] - 1);
+          idx[u] = 0;
+        }
+    }
+  return offs;
+}
+
+/* Wait for the main queue when it is more than half full.  */
+[[nodiscard]] int
+drain_if_full (gaspi_rank_t rank)
+{
+  gaspi_number_t used = 0;
+  gaspi_number_t max = 0;
+  if (gaspi_queue_size (main_queue, &used) == GASPI_SUCCESS
+      && gaspi_queue_size_max (&max) == GASPI_SUCCESS && used >= max / 2)
+    return complete (rank);
+  return 0;
+}
+
+} // namespace
+
+/* Copy the ELEM-byte elements of a strided region between the calling
+   image (LOCAL, LSTRIDE) and initial-team image IMAGE (REMOTE,
+   RSTRIDE).  Returns as prif_gaspi_transfer.  */
+extern "C" int
+prif_gaspi_strided (int put, int image, std::intptr_t remote,
+                    const std::ptrdiff_t *rstride, void *local,
+                    const std::ptrdiff_t *lstride, std::size_t elem,
+                    const std::size_t *extent, int rank)
+{
+  const std::vector<std::ptrdiff_t> roffs
+      = element_offsets (rstride, extent, rank);
+  const std::vector<std::ptrdiff_t> loffs
+      = element_offsets (lstride, extent, rank);
+  if (roffs.empty () || elem == 0)
+    return 0;
+  auto *lbase = static_cast<char *> (local);
+  const auto target = static_cast<gaspi_rank_t> (image - 1);
+  if (target == state.rank)
+    {
+      auto *rbase = reinterpret_cast<char *> (remote);
+      for (std::size_t k = 0; k < roffs.size (); ++k)
+        {
+          if (put != 0)
+            std::memcpy (rbase + roffs[k], lbase + loffs[k], elem);
+          else
+            std::memcpy (lbase + loffs[k], rbase + roffs[k], elem);
+        }
+      return 0;
+    }
+
+  /* The whole region must lie in one segment.  */
+  const auto [lo, hi] = std::minmax_element (roffs.begin (), roffs.end ());
+  gaspi_segment_id_t seg = 0;
+  gaspi_offset_t base = 0;
+  if (!translate (target,
+                  static_cast<std::uintptr_t> (remote + *lo),
+                  static_cast<std::size_t> (*hi - *lo) + elem, &seg, &base))
+    return -1;
+  if (const int s = image_state (target); s != 0)
+    return s;
+
+  const std::lock_guard<std::mutex> lock (staging_mutex);
+  const std::size_t per_chunk = std::max<std::size_t> (staging_size / elem, 1);
+  if (elem > staging_size)
+    fatal ("strided access: element of %zu bytes larger than the staging "
+           "buffer",
+           elem);
+  for (std::size_t first = 0; first < roffs.size (); first += per_chunk)
+    {
+      const std::size_t last = std::min (roffs.size (), first + per_chunk);
+      if (put != 0)
+        for (std::size_t k = first; k < last; ++k)
+          std::memcpy (staging + ((k - first) * elem), lbase + loffs[k], elem);
+      /* One transfer per run of elements adjacent on the remote side.  */
+      for (std::size_t k = first; k < last;)
+        {
+          std::size_t j = k + 1;
+          while (j < last && roffs[j] == roffs[j - 1] + static_cast<std::ptrdiff_t> (elem))
+            ++j;
+          const gaspi_offset_t roff
+              = base + static_cast<gaspi_offset_t> (roffs[k] - *lo);
+          const gaspi_offset_t soff = (k - first) * elem;
+          const std::size_t bytes = (j - k) * elem;
+          if (put != 0)
+            check_gaspi (gaspi_write (staging_segment, soff, target, seg, roff,
+                                      bytes, main_queue, GASPI_BLOCK),
+                         "gaspi_write");
+          else
+            check_gaspi (gaspi_read (staging_segment, soff, target, seg, roff,
+                                     bytes, main_queue, GASPI_BLOCK),
+                         "gaspi_read");
+          if (const int s = drain_if_full (target); s != 0)
+            return s;
+          k = j;
+        }
+      if (const int s = complete (target); s != 0)
+        return s;
+      if (put == 0)
+        for (std::size_t k = first; k < last; ++k)
+          std::memcpy (lbase + loffs[k], staging + ((k - first) * elem), elem);
+    }
+  return 0;
+}
+
+/* Atomics on 64-bit words, events, notify and locks.  */
+
+namespace
+{
+
+/* Lock outcomes besides 0 and the image states (libcaf's
+   CAF_STAT_UNLOCKED is 0, the value of success).  */
+constexpr int lock_held_by_me = 2001;
+constexpr int lock_not_locked = 2002;
+constexpr int lock_held_by_other = 2003;
+
+enum atomic_op
+{
+  op_add = 0,
+  op_and,
+  op_or,
+  op_xor,
+  op_define,
+  op_ref,
+  op_cas
+};
+
+/* (segment, offset) of the 64-bit word at ADDR on RANK.  */
+[[nodiscard]] bool
+word (gaspi_rank_t rank, std::intptr_t addr, gaspi_segment_id_t *seg,
+      gaspi_offset_t *off)
+{
+  return translate (rank, static_cast<std::uintptr_t> (addr),
+                    sizeof (gaspi_atomic_value_t), seg, off)
+         && *off % sizeof (gaspi_atomic_value_t) == 0;
+}
+
+[[nodiscard]] gaspi_atomic_value_t
+fetch_add (gaspi_segment_id_t seg, gaspi_offset_t off, gaspi_rank_t rank,
+           gaspi_atomic_value_t add)
+{
+  gaspi_atomic_value_t old = 0;
+  CAF_GASPI_CHECK (
+      gaspi_atomic_fetch_add (seg, off, rank, add, &old, GASPI_BLOCK));
+  return old;
+}
+
+[[nodiscard]] gaspi_atomic_value_t
+compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off, gaspi_rank_t rank,
+              gaspi_atomic_value_t expect, gaspi_atomic_value_t desired)
+{
+  gaspi_atomic_value_t old = 0;
+  CAF_GASPI_CHECK (gaspi_atomic_compare_swap (seg, off, rank, expect, desired,
+                                              &old, GASPI_BLOCK));
+  return old;
+}
+
+} // namespace
+
+/* Atomic OP on the word at REMOTE of initial-team image IMAGE: VALUE is
+   the operand (the new value for CAS), COMPARE the value CAS compares
+   with.  *OLD receives the previous value.  Returns as
+   prif_gaspi_transfer.  */
+extern "C" int
+prif_gaspi_atomic (int op, int image, std::intptr_t remote,
+                   std::int64_t value, std::int64_t compare,
+                   std::int64_t *old)
+{
+  const auto rank = static_cast<gaspi_rank_t> (image - 1);
+  gaspi_segment_id_t seg = 0;
+  gaspi_offset_t off = 0;
+  if (!word (rank, remote, &seg, &off))
+    return -1;
+  if (const int s = image_state (rank); s != 0)
+    return s;
+  /* Atomics are image-ordered with earlier puts.  */
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  wait_all_queues ();
+  const auto v = static_cast<gaspi_atomic_value_t> (value);
+  gaspi_atomic_value_t prev = 0;
+  switch (op)
+    {
+    case op_add:
+      prev = fetch_add (seg, off, rank, v);
+      break;
+    case op_ref:
+      prev = fetch_add (seg, off, rank, 0);
+      break;
+    case op_cas:
+      prev = compare_swap (seg, off, rank,
+                           static_cast<gaspi_atomic_value_t> (compare), v);
+      break;
+    default:
+      {
+        gaspi_atomic_value_t cur = fetch_add (seg, off, rank, 0);
+        for (;;)
+          {
+            gaspi_atomic_value_t next = v;
+            if (op == op_and)
+              next = cur & v;
+            else if (op == op_or)
+              next = cur | v;
+            else if (op == op_xor)
+              next = cur ^ v;
+            const gaspi_atomic_value_t got
+                = compare_swap (seg, off, rank, cur, next);
+            if (got == cur)
+              break;
+            cur = got;
+          }
+        prev = cur;
+      }
+      break;
+    }
+  *old = static_cast<std::int64_t> (prev);
+  return 0;
+}
+
+/* Wait until the counter at LOCAL on this image reaches COUNT, then
+   subtract COUNT (EVENT WAIT, NOTIFY WAIT).  */
+extern "C" int
+prif_gaspi_counter_wait (void *local, std::int64_t count)
+{
+  gaspi_segment_id_t seg = 0;
+  gaspi_offset_t off = 0;
+  if (!word (state.rank, reinterpret_cast<std::intptr_t> (local), &seg, &off))
+    return -1;
+  const auto need = static_cast<gaspi_atomic_value_t> (count > 0 ? count : 1);
+  for (unsigned attempt = 0;; ++attempt)
+    {
+      if (fetch_add (seg, off, state.rank, 0) >= need)
+        {
+          /* Only this image waits on its own counter, so it cannot drop
+             below NEED meanwhile.  */
+          (void)fetch_add (seg, off, state.rank, ~need + 1);
+          break;
+        }
+      backoff (attempt, 16, 256);
+    }
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  return 0;
+}
+
+/* LOCK (TRY: with ACQUIRED_LOCK=) of the lock word at REMOTE on IMAGE.
+   *ACQUIRED is set when TRY.  Returns 0, -1, a libcaf STAT value for a
+   stopped or failed image, or lock_held_by_me.  */
+extern "C" int
+prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
+{
+  const auto rank = static_cast<gaspi_rank_t> (image - 1);
+  gaspi_segment_id_t seg = 0;
+  gaspi_offset_t off = 0;
+  if (!word (rank, remote, &seg, &off))
+    return -1;
+  const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
+  for (unsigned attempt = 0;; ++attempt)
+    {
+      if (const int s = image_state (rank); s != 0)
+        return s;
+      const gaspi_atomic_value_t old = compare_swap (seg, off, rank, 0, me);
+      if (old == 0)
+        {
+          *acquired = 1;
+          break;
+        }
+      if (old == me)
+        return lock_held_by_me;
+      if (try_only != 0)
+        {
+          *acquired = 0;
+          break;
+        }
+      backoff (attempt, 16, 256);
+    }
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  return 0;
+}
+
+/* UNLOCK.  Returns 0, -1, a libcaf STAT value for a stopped or failed
+   image, lock_not_locked or lock_held_by_other.  */
+extern "C" int
+prif_gaspi_unlock (int image, std::intptr_t remote)
+{
+  const auto rank = static_cast<gaspi_rank_t> (image - 1);
+  gaspi_segment_id_t seg = 0;
+  gaspi_offset_t off = 0;
+  if (!word (rank, remote, &seg, &off))
+    return -1;
+  if (const int s = image_state (rank); s != 0)
+    return s;
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  wait_all_queues ();
+  const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
+  const gaspi_atomic_value_t old = compare_swap (seg, off, rank, me, 0);
+  if (old == me)
+    return 0;
+  return old == 0 ? lock_not_locked : lock_held_by_other;
+}
