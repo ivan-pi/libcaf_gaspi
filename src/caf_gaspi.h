@@ -182,6 +182,8 @@ struct team
   int index = 0; /* 0-based index of this image.  */
   /* All teams formed by the same FORM TEAM: number -> members.  */
   std::shared_ptr<const std::map<int, std::vector<gaspi_rank_t>>> siblings;
+  /* Teams most recently formed by FORM TEAM in this team.  */
+  std::shared_ptr<const std::map<int, std::vector<gaspi_rank_t>>> children;
   /* Coarrays allocated while this team was current.  */
   std::vector<token_data *> allocated;
 
