@@ -103,6 +103,28 @@ contains
         what, stat)
   end subroutine atomic
 
+  ! Report STATUS of a put; if it succeeded, increment the notify word
+  ! at NOTIFY on IMAGE.  Without STAT, a failure stops with WHAT.
+  subroutine put_notify(status, image, notify, what, stat, errmsg, &
+      errmsg_alloc)
+    integer(c_int), intent(in) :: status, image
+    integer(c_intptr_t), intent(in) :: notify
+    character(len=*), intent(in) :: what
+    integer(c_int), intent(out), optional :: stat
+    character(len=*), intent(inout), optional :: errmsg
+    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
+    integer(c_int) :: s
+    integer(c_int64_t) :: old
+    call transferred(status, what, s, errmsg, errmsg_alloc)
+    if (s == 0) call transferred(c_atomic(op_add, image, notify, &
+        1_c_int64_t, 0_c_int64_t, old), what, s, errmsg, errmsg_alloc)
+    if (present(stat)) then
+      stat = s
+    else if (s /= 0) then
+      error stop what
+    end if
+  end subroutine put_notify
+
   ! Report the outcome CODE of a LOCK or UNLOCK.
   subroutine lock_outcome(code, what, stat, errmsg, errmsg_alloc)
     integer(c_int), intent(in) :: code
@@ -126,10 +148,7 @@ contains
       call transferred(code, what, stat, errmsg, errmsg_alloc)
       return
     end select
-    if (.not. present(stat)) error stop msg
-    stat = s
-    if (present(errmsg)) errmsg = msg
-    if (present(errmsg_alloc)) errmsg_alloc = msg
+    call fail(s, msg, stat, errmsg, errmsg_alloc)
   end subroutine lock_outcome
 
   module subroutine prif_get_strided(image_num, coarray_handle, offset, &
@@ -146,17 +165,11 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
     call transferred(c_strided(0_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_get_strided', s, &
-        errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_get_strided'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        'prif_get_strided', stat, errmsg, errmsg_alloc)
   end subroutine prif_get_strided
 
   module subroutine prif_get_strided_indirect(image_num, remote_ptr, &
@@ -172,17 +185,11 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
     call transferred(c_strided(0_c_int, image_num, &
         remote_ptr, &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_get_strided_indirect', s, &
-        errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_get_strided_indirect'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        'prif_get_strided_indirect', stat, errmsg, errmsg_alloc)
   end subroutine prif_get_strided_indirect
 
   module subroutine prif_put_strided(image_num, coarray_handle, offset, &
@@ -199,17 +206,11 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
     call transferred(c_strided(1_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_put_strided', s, &
-        errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_strided'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        'prif_put_strided', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_strided
 
   module subroutine prif_put_strided_indirect(image_num, remote_ptr, &
@@ -225,17 +226,11 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
     call transferred(c_strided(1_c_int, image_num, &
         remote_ptr, &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_put_strided_indirect', s, &
-        errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_strided_indirect'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        'prif_put_strided_indirect', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_strided_indirect
 
   module subroutine prif_put_strided_with_notify(image_num, coarray_handle, &
@@ -255,21 +250,13 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_strided(1_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+    call put_notify(c_strided(1_c_int, image_num, &
+        remote_address(coarray_handle, image_num, offset), &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_put_strided_with_notify', s, &
-        errmsg, errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        remote_address(desc(notify_coarray_handle), image_num, notify_offset), 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_strided_with_notify', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_strided_with_notify'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        image_num, &
+        remote_address(notify_coarray_handle, image_num, notify_offset), &
+        'prif_put_strided_with_notify', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_strided_with_notify
 
   module subroutine prif_put_with_notify(image_num, coarray_handle, offset, &
@@ -285,20 +272,12 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_transfer(1_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
-        current_image_buffer, size_in_bytes), 'prif_put_with_notify', s, errmsg, &
-        errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        remote_address(desc(notify_coarray_handle), image_num, notify_offset), 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_with_notify', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_with_notify'
-    end if
+    call put_notify(c_transfer(1_c_int, image_num, &
+        remote_address(coarray_handle, image_num, offset), &
+        current_image_buffer, size_in_bytes), &
+        image_num, &
+        remote_address(notify_coarray_handle, image_num, notify_offset), &
+        'prif_put_with_notify', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_with_notify
 
   module subroutine prif_put_strided_with_notify_indirect(image_num, &
@@ -317,21 +296,12 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_strided(1_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+    call put_notify(c_strided(1_c_int, image_num, &
+        remote_address(coarray_handle, image_num, offset), &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_put_strided_with_notify_indirect', s, &
-        errmsg, errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        notify_ptr, 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_strided_with_notify_indirect', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_strided_with_notify_indirect'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        image_num, notify_ptr, &
+        'prif_put_strided_with_notify_indirect', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_strided_with_notify_indirect
 
   module subroutine prif_put_with_notify_indirect(image_num, coarray_handle, &
@@ -346,20 +316,11 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_transfer(1_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
-        current_image_buffer, size_in_bytes), 'prif_put_with_notify_indirect', s, errmsg, &
-        errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        notify_ptr, 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_with_notify_indirect', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_with_notify_indirect'
-    end if
+    call put_notify(c_transfer(1_c_int, image_num, &
+        remote_address(coarray_handle, image_num, offset), &
+        current_image_buffer, size_in_bytes), &
+        image_num, notify_ptr, &
+        'prif_put_with_notify_indirect', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_with_notify_indirect
 
   module subroutine prif_put_strided_indirect_with_notify(image_num, &
@@ -378,21 +339,13 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_strided(1_c_int, image_num, &
+    call put_notify(c_strided(1_c_int, image_num, &
         remote_ptr, &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_put_strided_indirect_with_notify', s, &
-        errmsg, errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        remote_address(desc(notify_coarray_handle), image_num, notify_offset), 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_strided_indirect_with_notify', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_strided_indirect_with_notify'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        image_num, &
+        remote_address(notify_coarray_handle, image_num, notify_offset), &
+        'prif_put_strided_indirect_with_notify', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_strided_indirect_with_notify
 
   module subroutine prif_put_indirect_with_notify(image_num, remote_ptr, &
@@ -407,20 +360,12 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_transfer(1_c_int, image_num, &
+    call put_notify(c_transfer(1_c_int, image_num, &
         remote_ptr, &
-        current_image_buffer, size_in_bytes), 'prif_put_indirect_with_notify', s, errmsg, &
-        errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        remote_address(desc(notify_coarray_handle), image_num, notify_offset), 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_indirect_with_notify', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_indirect_with_notify'
-    end if
+        current_image_buffer, size_in_bytes), &
+        image_num, &
+        remote_address(notify_coarray_handle, image_num, notify_offset), &
+        'prif_put_indirect_with_notify', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_indirect_with_notify
 
   module subroutine &
@@ -438,21 +383,12 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_strided(1_c_int, image_num, &
+    call put_notify(c_strided(1_c_int, image_num, &
         remote_ptr, &
         remote_stride, current_image_buffer, current_image_stride, &
-        element_size, extent, size(extent, kind=c_int)), 'prif_put_strided_indirect_with_notify_indirect', s, &
-        errmsg, errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        notify_ptr, 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_strided_indirect_with_notify_indirect', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_strided_indirect_with_notify_indirect'
-    end if
+        element_size, extent, size(extent, kind=c_int)), &
+        image_num, notify_ptr, &
+        'prif_put_strided_indirect_with_notify_indirect', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_strided_indirect_with_notify_indirect
 
   module subroutine prif_put_indirect_with_notify_indirect(image_num, &
@@ -466,20 +402,11 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int) :: s
-    integer(c_int64_t) :: old
-    call transferred(c_transfer(1_c_int, image_num, &
+    call put_notify(c_transfer(1_c_int, image_num, &
         remote_ptr, &
-        current_image_buffer, size_in_bytes), 'prif_put_indirect_with_notify_indirect', s, errmsg, &
-        errmsg_alloc)
-    if (s == 0) call transferred(c_atomic(op_add, image_num, &
-        notify_ptr, 1_c_int64_t, &
-        0_c_int64_t, old), 'prif_put_indirect_with_notify_indirect', s, errmsg, errmsg_alloc)
-    if (present(stat)) then
-      stat = s
-    else if (s /= 0) then
-      error stop 'prif_put_indirect_with_notify_indirect'
-    end if
+        current_image_buffer, size_in_bytes), &
+        image_num, notify_ptr, &
+        'prif_put_indirect_with_notify_indirect', stat, errmsg, errmsg_alloc)
   end subroutine prif_put_indirect_with_notify_indirect
 
   module subroutine prif_atomic_add(image_num, coarray_handle, offset, &
@@ -491,7 +418,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_add, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_add', stat)
   end subroutine prif_atomic_add
@@ -506,7 +433,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_add, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_fetch_add', stat)
     old = old_word
@@ -549,7 +476,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_and, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_and', stat)
   end subroutine prif_atomic_and
@@ -564,7 +491,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_and, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_fetch_and', stat)
     old = old_word
@@ -607,7 +534,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_or, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_or', stat)
   end subroutine prif_atomic_or
@@ -622,7 +549,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_or, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_fetch_or', stat)
     old = old_word
@@ -665,7 +592,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_xor, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_xor', stat)
   end subroutine prif_atomic_xor
@@ -680,7 +607,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_xor, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_fetch_xor', stat)
     old = old_word
@@ -723,7 +650,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_define, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(value, c_int64_t), &
         0_c_int64_t, old_word, 'prif_atomic_define_int', stat)
   end subroutine prif_atomic_define_int
@@ -737,7 +664,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_define, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         merge(1_c_int64_t, 0_c_int64_t, value), &
         0_c_int64_t, old_word, 'prif_atomic_define_logical', stat)
   end subroutine prif_atomic_define_logical
@@ -751,7 +678,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_ref, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         0_c_int64_t, &
         0_c_int64_t, old_word, 'prif_atomic_ref_int', stat)
     value = old_word
@@ -766,7 +693,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_ref, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         0_c_int64_t, &
         0_c_int64_t, old_word, 'prif_atomic_ref_logical', stat)
     value = old_word /= 0
@@ -783,7 +710,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_cas, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         int(new, c_int64_t), &
         int(compare, c_int64_t), old_word, 'prif_atomic_cas_int', stat)
     old = old_word
@@ -800,7 +727,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     integer(c_int64_t) :: old_word
     call atomic(op_cas, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         merge(1_c_int64_t, 0_c_int64_t, new), &
         merge(1_c_int64_t, 0_c_int64_t, compare), old_word, 'prif_atomic_cas_logical', stat)
     old = old_word /= 0
@@ -902,7 +829,7 @@ contains
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     integer(c_int64_t) :: old_word
     call atomic(op_add, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         1_c_int64_t, &
         0_c_int64_t, old_word, 'prif_event_post', stat)
   end subroutine prif_event_post
@@ -919,6 +846,21 @@ contains
         0_c_int64_t, old_word, 'prif_event_post_indirect', stat)
   end subroutine prif_event_post_indirect
 
+  ! Wait until the counter at PTR reaches UNTIL_COUNT (default 1) and
+  ! subtract it: EVENT WAIT and NOTIFY WAIT.
+  subroutine counter_wait(ptr, until_count, what, stat)
+    type(c_ptr), intent(in) :: ptr
+    integer(c_int64_t), intent(in), optional :: until_count
+    character(len=*), intent(in) :: what
+    integer(c_int), intent(out), optional :: stat
+    integer(c_int64_t) :: count
+    count = 1
+    if (present(until_count)) count = until_count
+    if (c_counter_wait(ptr, count) /= 0) &
+        error stop what // ': variable not allocated by prif'
+    if (present(stat)) stat = 0
+  end subroutine counter_wait
+
   module subroutine prif_event_wait(event_var_ptr, until_count, stat, &
       errmsg, errmsg_alloc)
     type(c_ptr), intent(in) :: event_var_ptr
@@ -926,12 +868,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int64_t) :: count
-    count = 1
-    if (present(until_count)) count = until_count
-    if (c_counter_wait(event_var_ptr, count) /= 0) &
-        error stop 'prif_event_wait: variable not allocated by prif'
-    if (present(stat)) stat = 0
+    call counter_wait(event_var_ptr, until_count, 'prif_event_wait', stat)
   end subroutine prif_event_wait
 
   module subroutine prif_notify_wait(notify_var_ptr, until_count, stat, &
@@ -941,12 +878,7 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    integer(c_int64_t) :: count
-    count = 1
-    if (present(until_count)) count = until_count
-    if (c_counter_wait(notify_var_ptr, count) /= 0) &
-        error stop 'prif_notify_wait: variable not allocated by prif'
-    if (present(stat)) stat = 0
+    call counter_wait(notify_var_ptr, until_count, 'prif_notify_wait', stat)
   end subroutine prif_notify_wait
 
   module subroutine prif_event_query(event_var_ptr, count, stat)
@@ -971,7 +903,7 @@ contains
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     integer(c_int) :: got, code
     code = c_lock(image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         merge(1_c_int, 0_c_int, present(acquired_lock)), got)
     if (present(acquired_lock)) acquired_lock = got /= 0
     call lock_outcome(code, 'prif_lock', stat, errmsg, errmsg_alloc)
@@ -986,7 +918,7 @@ contains
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     call lock_outcome(c_unlock(image_num, &
-        remote_address(desc(coarray_handle), image_num, offset)), 'prif_unlock', &
+        remote_address(coarray_handle, image_num, offset)), 'prif_unlock', &
         stat, errmsg, errmsg_alloc)
   end subroutine prif_unlock
 
@@ -1026,14 +958,14 @@ contains
     integer(c_int) :: got
     ! The lock word of image 1 of the critical construct's coarray.
     call lock_outcome(c_lock(1_c_int, &
-        remote_address(desc(critical_coarray), 1_c_int, 0_c_size_t), &
+        remote_address(critical_coarray, 1_c_int, 0_c_size_t), &
         0_c_int, got), 'prif_critical', stat, errmsg, errmsg_alloc)
   end subroutine prif_critical
 
   module subroutine prif_end_critical(critical_coarray)
     type(prif_coarray_handle), intent(in) :: critical_coarray
     call lock_outcome(c_unlock(1_c_int, &
-        remote_address(desc(critical_coarray), 1_c_int, 0_c_size_t)), &
+        remote_address(critical_coarray, 1_c_int, 0_c_size_t)), &
         'prif_end_critical')
   end subroutine prif_end_critical
 

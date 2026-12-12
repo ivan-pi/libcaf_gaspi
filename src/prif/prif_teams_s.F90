@@ -24,7 +24,6 @@
 ! runtime's team (a caf_team_t); the runtime keeps the team stack.
 
 submodule (prif:prif_common_s) prif_teams_s
-  use, intrinsic :: iso_c_binding, only: c_f_procpointer, c_null_funptr
   implicit none
 
   interface
@@ -64,17 +63,6 @@ submodule (prif:prif_common_s) prif_teams_s
       integer(c_int) :: number
     end function caf_team_number
 
-    function c_team_size(number) result(n) &
-        bind(C, name='prif_gaspi_team_size')
-      import :: c_int
-      integer(c_int), value :: number
-      integer(c_int) :: n
-    end function c_team_size
-
-    subroutine c_heap_free(offset) bind(C, name='prif_gaspi_heap_free')
-      import :: c_int64_t
-      integer(c_int64_t), value :: offset
-    end subroutine c_heap_free
   end interface
 
 contains
@@ -158,7 +146,6 @@ contains
   subroutine free_team_coarrays(core)
     type(c_ptr), intent(in) :: core
     type(allocation), pointer :: a, next
-    procedure(prif_coarray_cleanup_interface), pointer :: fp
     type(prif_coarray_handle) :: h
     logical :: any_freed
     any_freed = .false.
@@ -166,18 +153,11 @@ contains
     do while (associated(a))
       next => a%next
       if (c_associated(a%team, core)) then
-        if (.not. any_freed) call caf_sync_all(c_null_ptr, c_null_ptr, &
-            0_c_size_t)
+        if (.not. any_freed) call prif_sync_all()
         any_freed = .true.
-        if (a%final_proc /= 0) then
-          h%info = c_loc(a%owner)
-          call c_f_procpointer(transfer(a%final_proc, c_null_funptr), fp)
-          call fp(h)
-        end if
-        call c_heap_free(a%heap_offset)
-        call unlink_allocation(a)
-        deallocate (a%owner)
-        deallocate (a)
+        h%info = c_loc(a%owner)
+        call finalize_allocation(a, h)
+        call release_allocation(a)
       end if
       a => next
     end do

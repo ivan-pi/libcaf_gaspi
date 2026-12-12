@@ -75,6 +75,13 @@ if(CAF_GASPI_ENABLE_LTO)
     message(STATUS "LTO not available: ${ipo_msg}")
   endif()
 endif()
+# LTO objects of the runtime need an LTO link: only when every library
+# that links them is linked by the GNU toolchain.
+set(CAF_GASPI_RUNTIME_IPO OFF)
+if(CAF_GASPI_IPO_OK AND (NOT CAF_GASPI_PRIF
+    OR CMAKE_Fortran_COMPILER_ID STREQUAL "GNU"))
+  set(CAF_GASPI_RUNTIME_IPO ON)
+endif()
 
 include(cmake/Warnings.cmake)
 

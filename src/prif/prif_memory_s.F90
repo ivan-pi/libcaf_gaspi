@@ -24,12 +24,9 @@
 ! The descriptor types are in prif_common_s.  The cobound arithmetic is
 ! done here; the C side (prif_runtime.cc) only allocates and moves
 ! bytes.
-!
-! Teams are not supported yet: the current team is the initial team.
 
 submodule (prif:prif_common_s) prif_memory_s
-  use, intrinsic :: iso_c_binding, only: c_f_procpointer, c_funloc, &
-      c_null_funptr
+  use, intrinsic :: iso_c_binding, only: c_funloc
   implicit none
 
   interface
@@ -41,13 +38,6 @@ submodule (prif:prif_common_s) prif_memory_s
       integer(c_int) :: initial
     end function c_initial_index
 
-    function c_team_size(number) result(n) &
-        bind(C, name='prif_gaspi_team_size')
-      import :: c_int
-      integer(c_int), value :: number
-      integer(c_int) :: n
-    end function c_team_size
-
     function c_heap_alloc(size, offset) result(p) &
         bind(C, name='prif_gaspi_heap_alloc')
       import :: c_int64_t, c_ptr, c_size_t
@@ -55,11 +45,6 @@ submodule (prif:prif_common_s) prif_memory_s
       integer(c_int64_t), intent(out) :: offset
       type(c_ptr) :: p
     end function c_heap_alloc
-
-    subroutine c_heap_free(offset) bind(C, name='prif_gaspi_heap_free')
-      import :: c_int64_t
-      integer(c_int64_t), value :: offset
-    end subroutine c_heap_free
 
     function c_local_alloc(size) result(p) &
         bind(C, name='prif_gaspi_local_alloc')
@@ -152,10 +137,8 @@ contains
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     character(len=*), parameter :: msg = ': out of memory' &
         // ' (raise CAF_GASPI_HEAP_SIZE)'
-    if (.not. present(stat)) error stop what // msg
-    stat = PRIF_STAT_OUT_OF_MEMORY
-    if (present(errmsg)) errmsg = what // msg
-    if (present(errmsg_alloc)) errmsg_alloc = what // msg
+    call fail(PRIF_STAT_OUT_OF_MEMORY, what // msg, stat, errmsg, &
+        errmsg_alloc)
   end subroutine alloc_failed
 
   ! Storage management (5.4).
@@ -205,7 +188,7 @@ contains
     allocated_memory = p
     if (present(stat)) stat = 0
     ! Allocation of a coarray synchronises the images of the team.
-    call caf_sync_all(c_null_ptr, c_null_ptr, 0_c_size_t)
+    call prif_sync_all()
   end subroutine prif_allocate_coarray
 
   module subroutine prif_allocate(size_in_bytes, allocated_memory, stat, &
@@ -239,40 +222,23 @@ contains
     integer(c_int), intent(out), optional :: stat
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
-    procedure(prif_coarray_cleanup_interface), pointer :: fp
     type(descriptor), pointer :: d
-    integer(c_int), target :: s
-    character(kind=c_char), target :: buf(msg_len)
     integer :: i
     ! Starts and ends with a synchronisation of the team; the final
     ! procedures run in between, on every image.
+    call prif_sync_all(stat, errmsg, errmsg_alloc)
     if (present(stat)) then
-      call caf_sync_all(c_loc(s), c_loc(buf), int(msg_len, c_size_t))
-      call finish(s, buf, stat, errmsg, errmsg_alloc)
-      if (s /= 0) return
-    else
-      call caf_sync_all(c_null_ptr, c_null_ptr, 0_c_size_t)
+      if (stat /= 0) return
     end if
     do i = 1, size(coarray_handles)
       d => desc(coarray_handles(i))
-      if (d%alloc%final_proc /= 0) then
-        call c_f_procpointer(transfer(d%alloc%final_proc, c_null_funptr), fp)
-        call fp(coarray_handles(i))
-      end if
+      call finalize_allocation(d%alloc, coarray_handles(i))
     end do
     do i = 1, size(coarray_handles)
       d => desc(coarray_handles(i))
-      call c_heap_free(d%alloc%heap_offset)
-      call unlink_allocation(d%alloc)
-      deallocate (d%alloc)
-      deallocate (d)
+      call release_allocation(d%alloc)
     end do
-    if (present(stat)) then
-      call caf_sync_all(c_loc(s), c_loc(buf), int(msg_len, c_size_t))
-      call finish(s, buf, stat, errmsg, errmsg_alloc)
-    else
-      call caf_sync_all(c_null_ptr, c_null_ptr, 0_c_size_t)
-    end if
+    call prif_sync_all(stat, errmsg, errmsg_alloc)
   end subroutine prif_deallocate_coarrays
 
   module subroutine prif_deallocate(mem, stat, errmsg, errmsg_alloc)
@@ -286,10 +252,7 @@ contains
       if (present(stat)) stat = 0
       return
     end if
-    if (.not. present(stat)) error stop msg
-    stat = 1
-    if (present(errmsg)) errmsg = msg
-    if (present(errmsg_alloc)) errmsg_alloc = msg
+    call fail(1_c_int, msg, stat, errmsg, errmsg_alloc)
   end subroutine prif_deallocate
 
   module subroutine prif_alias_create(source_handle, alias_lcobounds, &
@@ -373,11 +336,7 @@ contains
     d => desc(coarray_handle)
     initial_team_index = c_initial_index(c_null_ptr, 0_c_int, 0_c_int, &
         index_of(d, sub, num_images_now()))
-    if (present(stat)) then
-      stat = 0
-      if (status_in(initial_team_index, initial_core()) &
-          == PRIF_STAT_FAILED_IMAGE) stat = PRIF_STAT_FAILED_IMAGE
-    end if
+    call failed_stat(initial_team_index, stat)
   end subroutine prif_initial_team_index
 
   module subroutine prif_lcobound_no_dim(coarray_handle, lcobounds)
@@ -473,7 +432,7 @@ contains
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     call transferred(c_transfer(0_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         current_image_buffer, size_in_bytes), 'prif_get', stat, errmsg, &
         errmsg_alloc)
   end subroutine prif_get
@@ -503,7 +462,7 @@ contains
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     call transferred(c_transfer(1_c_int, image_num, &
-        remote_address(desc(coarray_handle), image_num, offset), &
+        remote_address(coarray_handle, image_num, offset), &
         current_image_buffer, size_in_bytes), 'prif_put', stat, errmsg, &
         errmsg_alloc)
   end subroutine prif_put

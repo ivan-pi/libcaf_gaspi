@@ -169,6 +169,8 @@ receive (std::size_t slot, gaspi_rank_t sender, std::uint64_t *status)
     }
 }
 
+} // namespace
+
 /* Allreduce of DATA (COUNT elements of ELEM bytes) in place over the
    images of team T.  Tree positions are image indices in T.  Returns 0,
    or CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE if an image of the
@@ -178,7 +180,7 @@ receive (std::size_t slot, gaspi_rank_t sender, std::uint64_t *status)
    remaining images agree.  */
 [[nodiscard]] int
 allreduce (char *data, std::size_t count, std::size_t elem,
-           const combiner &combine, const team &t = *current_team)
+           const combiner &combine, const team &t)
 {
   const auto n = static_cast<std::size_t> (t.size ());
   const auto me = static_cast<std::size_t> (t.index);
@@ -253,6 +255,9 @@ allreduce (char *data, std::size_t count, std::size_t elem,
     }
   return 0;
 }
+
+namespace
+{
 
 /* Pack A, run the allreduce, unpack.  With a RESULT_IMAGE, A on the
    other images becomes undefined by the standard; like libcaf_shmem
@@ -535,13 +540,6 @@ user_combiner (const gfc_descriptor_t *a, user_op op, int flags)
 }
 
 } // namespace
-
-[[nodiscard]] int
-allreduce_current (char *data, std::size_t count, std::size_t elem,
-                   const combiner &combine)
-{
-  return allreduce (data, count, elem, combine);
-}
 
 void
 collectives_init ()
