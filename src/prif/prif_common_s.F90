@@ -59,6 +59,9 @@ submodule (prif) prif_common_s
       type(c_ptr), value :: argc, argv
     end subroutine caf_init
 
+    subroutine prif_gaspi_start() bind(C, name='prif_gaspi_start')
+    end subroutine prif_gaspi_start
+
     function caf_this_image(team) result(image) &
         bind(C, name='_gfortran_caf_this_image')
       import :: c_int, c_ptr
