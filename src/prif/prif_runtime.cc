@@ -173,18 +173,19 @@ prif_gaspi_start ()
   /* Publish both base addresses: an element-wise sum in which each
      image fills only its own pair.  */
   const std::size_t n = state.nranks;
+  const std::size_t me = state.rank;
   std::vector<std::int64_t> v (2 * n, 0);
-  v[2 * state.rank] = static_cast<std::int64_t> (
+  v[2 * me] = static_cast<std::int64_t> (
       reinterpret_cast<std::uintptr_t> (heap_address (0)));
-  v[2 * state.rank + 1]
-      = static_cast<std::int64_t> (reinterpret_cast<std::uintptr_t> (local_base));
+  v[(2 * me) + 1] = static_cast<std::int64_t> (
+      reinterpret_cast<std::uintptr_t> (local_base));
   if (team_sum_i64 (initial_team (), v) != 0)
     fatal ("prif_init: an image failed during start-up");
   bases.resize (n);
   for (std::size_t r = 0; r < n; ++r)
     {
       bases[r].heap = static_cast<std::uintptr_t> (v[2 * r]);
-      bases[r].local = static_cast<std::uintptr_t> (v[2 * r + 1]);
+      bases[r].local = static_cast<std::uintptr_t> (v[(2 * r) + 1]);
     }
 }
 
@@ -283,6 +284,8 @@ prif_gaspi_transfer (int put, int image, std::intptr_t remote, void *buffer,
   const auto rank = static_cast<gaspi_rank_t> (image - 1);
   if (rank == state.rank)
     {
+      /* PRIF passes addresses as integers.  */
+      // NOLINTNEXTLINE(performance-no-int-to-ptr)
       auto *r = reinterpret_cast<void *> (remote);
       if (put != 0)
         std::memcpy (r, buffer, size);
@@ -371,6 +374,7 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
   const auto target = static_cast<gaspi_rank_t> (image - 1);
   if (target == state.rank)
     {
+      // NOLINTNEXTLINE(performance-no-int-to-ptr)
       auto *rbase = reinterpret_cast<char *> (remote);
       for (std::size_t k = 0; k < roffs.size (); ++k)
         {
@@ -386,8 +390,7 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
   const auto [lo, hi] = std::minmax_element (roffs.begin (), roffs.end ());
   gaspi_segment_id_t seg = 0;
   gaspi_offset_t base = 0;
-  if (!translate (target,
-                  static_cast<std::uintptr_t> (remote + *lo),
+  if (!translate (target, static_cast<std::uintptr_t> (remote + *lo),
                   static_cast<std::size_t> (*hi - *lo) + elem, &seg, &base))
     return -1;
   if (const int s = image_state (target); s != 0)
@@ -409,7 +412,9 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
       for (std::size_t k = first; k < last;)
         {
           std::size_t j = k + 1;
-          while (j < last && roffs[j] == roffs[j - 1] + static_cast<std::ptrdiff_t> (elem))
+          while (j < last
+                 && roffs[j]
+                        == roffs[j - 1] + static_cast<std::ptrdiff_t> (elem))
             ++j;
           const gaspi_offset_t roff
               = base + static_cast<gaspi_offset_t> (roffs[k] - *lo);
@@ -495,9 +500,8 @@ compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off, gaspi_rank_t rank,
    with.  *OLD receives the previous value.  Returns as
    prif_gaspi_transfer.  */
 extern "C" int
-prif_gaspi_atomic (int op, int image, std::intptr_t remote,
-                   std::int64_t value, std::int64_t compare,
-                   std::int64_t *old)
+prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
+                   std::int64_t compare, std::int64_t *old)
 {
   const auto rank = static_cast<gaspi_rank_t> (image - 1);
   gaspi_segment_id_t seg = 0;
