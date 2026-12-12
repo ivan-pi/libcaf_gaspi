@@ -98,6 +98,22 @@ Not included: benchmarks (a separate driver program) and statistics
 
 ## Performance backlog (M8)
 
+- Ideas from libcaf_shmem:
+  - Local fast path: for coindexed access to the calling image, call the
+    accessor in place instead of serialising a request (saves two
+    copies).
+  - Launcher-driven failure detection: when an image dies by a signal,
+    `cafrun` signals the survivors, which mark it failed at once instead
+    of after a 1–2 s ping.
+  - Node-local shared memory: allocate the coarray heap in POSIX shared
+    memory mapped at the same address in every image on a node and
+    register it with `gaspi_segment_use`. Images on a node then access
+    each other's coarrays directly and run accessors locally (which also
+    lifts the deep-copy limitation within a node); GASPI handles
+    inter-node traffic. Most promising M8 item.
+  - With the shared heap: node-local locks, events and barriers that
+    block on process-shared condition variables or futexes instead of
+    polling.
 - Direct `gaspi_read`/`gaspi_write` for plain contiguous coarray data,
   skipping the request/reply round trip; batching; more GASPI queues.
 - libfabric `shm` build of GPI-2 for single-node runs.
