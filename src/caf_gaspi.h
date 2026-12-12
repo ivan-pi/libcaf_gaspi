@@ -33,12 +33,14 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 /* The library is built with hidden visibility; only the ABI entry
@@ -321,6 +323,10 @@ struct team
   std::shared_ptr<const std::map<int, std::vector<gaspi_rank_t>>> children;
   /* Coarrays allocated while this team was current.  */
   std::vector<token_data *> allocated;
+  /* Barriers entered over these members (see team_sync), set on the
+     first barrier.  */
+  mutable std::atomic<std::uint64_t> *barriers_entered = nullptr;
+  mutable std::uint64_t members_key = 0;
 
   [[nodiscard]] int
   size () const
@@ -426,11 +432,11 @@ heap_token (caf_token_t token, const char *what)
   return *t;
 }
 /* GASPI atomics on the 64-bit word at OFF in the heap of RANK; both
-   return the previous value.  */
-[[nodiscard]] gaspi_atomic_value_t heap_fetch_add (gaspi_offset_t off,
-                                                   gaspi_rank_t rank,
-                                                   gaspi_atomic_value_t add);
-[[nodiscard]] gaspi_atomic_value_t
+   return the previous value, or nothing if RANK has failed.  */
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
+                gaspi_atomic_value_t add);
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
                    gaspi_atomic_value_t expect, gaspi_atomic_value_t desired);
 
@@ -448,7 +454,8 @@ enum class am_kind : std::uint32_t
   get = 1,
   send = 2,
   is_present = 3,
-  shutdown = 4
+  shutdown = 4,
+  barrier_query = 5
 };
 
 using am_buffer = std::vector<char>;
@@ -466,6 +473,9 @@ void am_finalize ();
    aligned to payload_alignment.  */
 [[nodiscard]] am_buffer am_handle (am_kind kind, int caller_image,
                                    char *payload, std::size_t size);
+/* Reply to a barrier_query request (sync.cc).  */
+[[nodiscard]] am_buffer handle_barrier_query (const char *payload,
+                                              std::size_t size);
 
 /* Queue used by the application thread.  */
 constexpr gaspi_queue_id_t main_queue = 0;

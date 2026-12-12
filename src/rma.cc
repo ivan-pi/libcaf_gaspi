@@ -687,6 +687,8 @@ am_handle (am_kind kind, int caller_image, char *payload, std::size_t size)
       return handle_send (caller_image, payload, size);
     case am_kind::is_present:
       return handle_is_present (caller_image, payload, size);
+    case am_kind::barrier_query:
+      return handle_barrier_query (payload, size);
     case am_kind::shutdown:
       break;
     }

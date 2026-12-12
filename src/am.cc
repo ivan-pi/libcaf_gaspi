@@ -38,18 +38,31 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
    header_bytes bytes with gaspi_passive_send.  The progress thread of T
    receives them with gaspi_passive_receive, fetches the payload with
    gaspi_read, runs the handler and writes the reply into the caller's
-   client area with gaspi_write_notify, using the notification id of
-   that area.  A payload that fits into the message after the header
+   client area with gaspi_write_notify, using the reply notification id
+   of that area.  A payload that fits into the message after the header
    (most scalar accesses) travels there instead, which saves the
-   gaspi_read and with it one network round trip.  Each
-   client area has at most one request in flight; the progress thread
-   serves one request at a time.  Separate client areas keep a nested
-   request of the progress thread from waiting for the application
-   thread, which may itself wait for a reply.  */
+   gaspi_read and with it one network round trip.  Each client area has
+   at most one request in flight; the progress thread serves one
+   request at a time.
+
+   Callbacks.  While T serves a request from image C, the accessor may
+   make a request to C (e.g. for a vector subscript that lives there).
+   Such a callback does not go to C's progress thread, which may itself
+   be busy serving a request from T and waiting for T: both would wait
+   for ever.  It is written instead, header and payload, into the reply
+   region of C's pending request, with the callback notification id of
+   that area.  The thread of C that waits for the reply serves it and
+   writes the answer into T's client area 1.  A callback cannot make
+   further requests.
+
+   Every request carries a sequence number that its reply echoes, so
+   that a late reply to a request that was given up (its target was
+   found to have failed) is not taken for the reply to a later one.  */
 
 #include "caf_gaspi.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -68,12 +81,16 @@ struct am_header
 {
   std::uint32_t kind;
   std::int32_t caller_image;
-  std::uint32_t reply_notification; /* Notification id of the area.  */
-  std::uint32_t flags;              /* flag_assembled, flag_inline.  */
-  std::uint64_t payload_offset;     /* In the caller's segment.  */
+  /* Notification id for the reply in the caller's segment; the id for
+     callbacks is one more.  */
+  std::uint32_t reply_notification;
+  std::uint32_t flags; /* flag_assembled, flag_inline.  */
+  std::uint64_t sequence;
+  std::uint64_t payload_offset; /* In the caller's segment.  */
   std::uint64_t payload_size;
   std::uint64_t reply_offset;   /* In the caller's segment.  */
   std::uint64_t reply_capacity; /* Bytes available there.  */
+  std::uint64_t reserved;
 };
 static_assert (sizeof (am_header) <= header_bytes);
 /* Handlers need an aligned payload, also behind the header.  */
@@ -89,11 +106,29 @@ constexpr std::size_t inline_capacity = header_bytes - sizeof (am_header);
 constexpr auto part_append = static_cast<am_kind> (100);
 constexpr auto part_fetch = static_cast<am_kind> (101);
 
-/* Reply layout: total length, length of this part, its bytes.  */
+/* Reply layout: total length, length of this part, the request's
+   sequence number, then the part's bytes.  */
 struct reply_header
 {
   std::uint64_t total;
   std::uint64_t length;
+  std::uint64_t sequence;
+  std::uint64_t reserved;
+};
+static_assert (sizeof (reply_header) % payload_alignment == 0);
+
+[[nodiscard]] constexpr gaspi_notification_id_t
+reply_note (std::size_t area)
+{
+  return static_cast<gaspi_notification_id_t> (2 * area);
+}
+
+/* State of the requests from one client: a payload being assembled
+   from parts and a reply being fetched in parts.  */
+struct request_state
+{
+  am_buffer assembling;
+  am_buffer pending;
 };
 
 std::size_t buffer_size = 0;
@@ -105,16 +140,41 @@ std::thread *progress_thread = nullptr;
 /* Serialises application threads (e.g. OpenMP) using area 0.  */
 std::mutex client_mutex;
 thread_local bool on_progress_thread = false;
+/* Sequence numbers of the client areas (area 0 under client_mutex,
+   area 1 on the progress thread only).  */
+std::array<std::uint64_t, 2> next_sequence{};
+/* Progress thread only: per client (calling image and area).  */
+std::vector<request_state> clients;
+/* Callbacks served while waiting, per client area.  */
+std::array<request_state, 2> callbacks;
 
-/* Progress thread only: per calling image, a request payload being
-   assembled and a reply being fetched in parts.  */
-std::vector<am_buffer> assembling;
-std::vector<am_buffer> pending_reply;
+/* The request the progress thread is serving, while it runs the
+   handler.  */
+struct serving_context
+{
+  gaspi_rank_t caller;
+  const am_header *hdr;
+};
+thread_local const serving_context *serving = nullptr;
+/* True while this thread serves a callback.  */
+thread_local bool in_callback = false;
+
+/* Thrown inside am_call when the target image is found to have
+   failed.  */
+struct target_failed
+{
+};
 
 [[nodiscard]] std::size_t
 area_offset (std::size_t area)
 {
   return area * buffer_size;
+}
+
+[[nodiscard]] gaspi_rank_t
+rank_of_image (std::int32_t image)
+{
+  return static_cast<gaspi_rank_t> (image - 1);
 }
 
 /* CAF_GASPI_BUFFER_SIZE is an internal knob for testing the splitting
@@ -129,44 +189,134 @@ buffer_size_from_env ()
   return align_up (n, 64);
 }
 
-/* Send a part (LENGTH bytes at DATA) of a reply of TOTAL bytes.  */
-void
-send_reply_part (const am_header &hdr, std::uint64_t total, const char *data,
-                 std::uint64_t length)
+/* Complete the requests in QUEUE.  False if PEER, whom they concern,
+   is found to have failed meanwhile.  */
+[[nodiscard]] bool
+complete (gaspi_queue_id_t queue, gaspi_rank_t peer)
 {
-  const std::size_t server_offset = area_offset (server_area);
-  char *server = segment_base + server_offset;
-  const reply_header rh{ .total = total, .length = length };
-  std::memcpy (server, &rh, sizeof rh);
+  for (;;)
+    {
+      const gaspi_return_t ret = gaspi_wait (queue, 1000);
+      if (ret == GASPI_SUCCESS)
+        return true;
+      if (ret == GASPI_TIMEOUT)
+        {
+          if (!check_alive (peer))
+            return false;
+          continue;
+        }
+      /* An error completion: a request to an image that died, PEER or
+         another one; gaspi_wait stops at it, so wait again.  */
+      if (!unreachable_peer_failed ())
+        check_gaspi (ret, "gaspi_wait");
+      if (image_state (peer) == CAF_STAT_FAILED_IMAGE)
+        return false;
+    }
+}
+
+/* Post a request to PEER on QUEUE with POST (a GASPI call taking a
+   timeout).  False if PEER is found to have failed.  */
+template <typename Post>
+[[nodiscard]] bool
+post_to (gaspi_queue_id_t queue, gaspi_rank_t peer, Post post)
+{
+  for (;;)
+    {
+      const gaspi_return_t ret = post (gaspi_timeout_t{ 1000 });
+      if (ret == GASPI_SUCCESS)
+        return true;
+      if (ret == GASPI_QUEUE_FULL)
+        {
+          if (!complete (queue, peer))
+            return false;
+          continue;
+        }
+      if (!check_alive (peer))
+        return false;
+      if (ret != GASPI_TIMEOUT)
+        check_gaspi (ret, "posting a request");
+    }
+}
+
+/* Write BYTES from LOCAL_OFFSET of our segment to REMOTE_OFFSET of
+   PEER's, with notification NOTE, and complete the write.  False if
+   PEER is found to have failed.  */
+[[nodiscard]] bool
+write_to (gaspi_queue_id_t queue, gaspi_rank_t peer, std::size_t local_offset,
+          std::uint64_t remote_offset, std::size_t bytes,
+          gaspi_notification_id_t note)
+{
+  return post_to (queue, peer,
+                  [&] (gaspi_timeout_t t) {
+                    return gaspi_write_notify (am_segment, local_offset, peer,
+                                               am_segment, remote_offset,
+                                               bytes, note, 1, queue, t);
+                  })
+         && complete (queue, peer);
+}
+
+/* Send a part (LENGTH bytes at DATA) of the reply of TOTAL bytes to
+   request HDR, staged at STAGE_OFFSET of our segment.  */
+[[nodiscard]] bool
+send_part (gaspi_queue_id_t queue, std::size_t stage_offset,
+           const am_header &hdr, std::uint64_t total, const char *data,
+           std::uint64_t length)
+{
+  char *stage = segment_base + stage_offset;
+  const reply_header rh{
+    .total = total, .length = length, .sequence = hdr.sequence, .reserved = 0
+  };
+  std::memcpy (stage, &rh, sizeof rh);
   if (length > 0)
-    std::memcpy (server + sizeof rh, data, length);
-  const auto caller = static_cast<gaspi_rank_t> (hdr.caller_image - 1);
-  CAF_GASPI_CHECK (gaspi_write_notify (
-      am_segment, server_offset, caller, am_segment, hdr.reply_offset,
+    std::memcpy (stage + sizeof rh, data, length);
+  return write_to (
+      queue, rank_of_image (hdr.caller_image), stage_offset, hdr.reply_offset,
       sizeof rh + length,
-      static_cast<gaspi_notification_id_t> (hdr.reply_notification), 1,
-      progress_queue, GASPI_BLOCK));
-  CAF_GASPI_CHECK (gaspi_wait (progress_queue, GASPI_BLOCK));
+      static_cast<gaspi_notification_id_t> (hdr.reply_notification));
 }
 
-/* Largest reply part that fits the caller's reply area and ours.  */
-[[nodiscard]] std::size_t
-reply_room (const am_header &hdr)
-{
-  return std::min<std::size_t> (hdr.reply_capacity, buffer_size)
-         - sizeof (reply_header);
-}
-
-/* Send REPLY, keeping what does not fit for part_fetch requests.  */
+/* Serve request HDR with PAYLOAD for a client in state CLIENT.  SEND
+   (total, data, length) sends a part of the reply, of at most ROOM
+   bytes; what does not fit is kept for part_fetch requests.  */
+template <typename Send>
 void
-send_reply (const am_header &hdr, am_buffer reply)
+dispatch (const am_header &hdr, char *payload, request_state &client,
+          std::size_t room, Send send)
 {
-  const std::size_t room = reply_room (hdr);
+  const auto kind = static_cast<am_kind> (hdr.kind);
+  if (kind == part_append)
+    {
+      client.assembling.insert (client.assembling.end (), payload,
+                                payload + hdr.payload_size);
+      (void)send (0, nullptr, 0);
+      return;
+    }
+  if (kind == part_fetch)
+    {
+      std::uint64_t offset = 0;
+      std::memcpy (&offset, payload, sizeof offset);
+      const am_buffer &r = client.pending;
+      if (offset > r.size ())
+        fatal ("malformed reply request from image %d", hdr.caller_image);
+      const std::size_t n = std::min (room, r.size () - offset);
+      (void)send (r.size (), r.data () + offset, n);
+      if (offset + n == r.size ())
+        client.pending = am_buffer ();
+      return;
+    }
+  am_buffer reply;
+  if ((hdr.flags & flag_assembled) != 0)
+    {
+      /* vector storage is suitably aligned for the handler.  */
+      am_buffer whole = std::move (client.assembling);
+      client.assembling = am_buffer ();
+      reply = am_handle (kind, hdr.caller_image, whole.data (), whole.size ());
+    }
+  else
+    reply = am_handle (kind, hdr.caller_image, payload, hdr.payload_size);
   const std::size_t first = std::min (room, reply.size ());
-  send_reply_part (hdr, reply.size (), reply.data (), first);
-  if (first < reply.size ())
-    pending_reply[static_cast<std::size_t> (hdr.caller_image - 1)]
-        = std::move (reply);
+  if (send (reply.size (), reply.data (), first) && first < reply.size ())
+    client.pending = std::move (reply);
 }
 
 void
@@ -178,63 +328,84 @@ serve ()
   for (;;)
     {
       gaspi_rank_t from = 0;
-      CAF_GASPI_CHECK (gaspi_passive_receive (am_segment, server_offset, &from,
-                                              header_bytes, GASPI_BLOCK));
+      if (const gaspi_return_t ret = gaspi_passive_receive (
+              am_segment, server_offset, &from, header_bytes, GASPI_BLOCK);
+          ret != GASPI_SUCCESS)
+        {
+          /* The sender died while its message was on the way.  */
+          if (!unreachable_peer_failed ())
+            check_gaspi (ret, "gaspi_passive_receive");
+          continue;
+        }
       am_header hdr{};
       std::memcpy (&hdr, server, sizeof hdr);
       const auto kind = static_cast<am_kind> (hdr.kind);
       if (kind == am_kind::shutdown)
         return;
+      /* After FAIL IMAGE this image takes no further part.  */
+      if (image_state (state.rank) == CAF_STAT_FAILED_IMAGE)
+        continue;
 
-      const auto caller = static_cast<std::size_t> (hdr.caller_image - 1);
+      const gaspi_rank_t caller = rank_of_image (hdr.caller_image);
       const bool is_inline = (hdr.flags & flag_inline) != 0;
-      char *payload = server + (is_inline ? sizeof hdr : header_bytes);
-      if ((is_inline ? sizeof hdr : header_bytes) + hdr.payload_size
+      const std::size_t payload_at = is_inline ? sizeof hdr : header_bytes;
+      char *payload = server + payload_at;
+      if (payload_at + hdr.payload_size
           > (is_inline ? header_bytes : buffer_size))
         fatal ("request of %lu bytes from image %d exceeds the "
                "communication buffer",
                static_cast<unsigned long> (hdr.payload_size),
                hdr.caller_image);
-      if (hdr.payload_size > 0 && !is_inline)
-        {
-          CAF_GASPI_CHECK (
-              gaspi_read (am_segment, server_offset + header_bytes, from,
-                          am_segment, hdr.payload_offset, hdr.payload_size,
-                          progress_queue, GASPI_BLOCK));
-          CAF_GASPI_CHECK (gaspi_wait (progress_queue, GASPI_BLOCK));
-        }
+      if (hdr.payload_size > 0 && !is_inline
+          && !(post_to (progress_queue, caller,
+                        [&] (gaspi_timeout_t t) {
+                          return gaspi_read (
+                              am_segment, server_offset + header_bytes, caller,
+                              am_segment, hdr.payload_offset, hdr.payload_size,
+                              progress_queue, t);
+                        })
+               && complete (progress_queue, caller)))
+        continue;
 
-      if (kind == part_append)
-        {
-          assembling[caller].insert (assembling[caller].end (), payload,
-                                     payload + hdr.payload_size);
-          send_reply_part (hdr, 0, nullptr, 0);
-          continue;
-        }
-      if (kind == part_fetch)
-        {
-          std::uint64_t offset = 0;
-          std::memcpy (&offset, payload, sizeof offset);
-          const am_buffer &r = pending_reply[caller];
-          const std::size_t n
-              = std::min (reply_room (hdr), r.size () - offset);
-          send_reply_part (hdr, r.size (), r.data () + offset, n);
-          if (offset + n == r.size ())
-            pending_reply[caller] = am_buffer ();
-          continue;
-        }
-      if ((hdr.flags & flag_assembled) != 0)
-        {
-          /* vector storage is suitably aligned for the handler.  */
-          am_buffer whole = std::move (assembling[caller]);
-          assembling[caller] = am_buffer ();
-          send_reply (hdr, am_handle (kind, hdr.caller_image, whole.data (),
-                                      whole.size ()));
-          continue;
-        }
-      send_reply (
-          hdr, am_handle (kind, hdr.caller_image, payload, hdr.payload_size));
+      const std::size_t room
+          = std::min<std::size_t> (hdr.reply_capacity, buffer_size)
+            - sizeof (reply_header);
+      const serving_context context{ .caller = caller, .hdr = &hdr };
+      serving = &context;
+      dispatch (
+          hdr, payload,
+          clients[(2 * std::size_t{ caller }) + (hdr.reply_notification / 2)],
+          room,
+          [&] (std::uint64_t total, const char *data, std::uint64_t length) {
+            return send_part (progress_queue, server_offset, hdr, total, data,
+                              length);
+          });
+      serving = nullptr;
     }
+}
+
+/* Serve the callback that arrived in the reply region (at REPLY_REL) of
+   the request that client area AREA is waiting for.  */
+void
+serve_callback (std::size_t area, std::size_t reply_rel)
+{
+  const std::size_t inbox_offset = area_offset (area) + reply_rel;
+  char *inbox = segment_base + inbox_offset;
+  am_header cb{};
+  std::memcpy (&cb, inbox, sizeof cb);
+  /* The reply is staged where the callback was: the handler is done
+     with it by then.  */
+  const std::size_t room
+      = std::min<std::size_t> (cb.reply_capacity, buffer_size - reply_rel)
+        - sizeof (reply_header);
+  const gaspi_queue_id_t queue
+      = on_progress_thread ? progress_queue : main_queue;
+  in_callback = true;
+  dispatch (cb, inbox + sizeof cb, callbacks[area], room,
+            [&] (std::uint64_t total, const char *data, std::uint64_t length) {
+              return send_part (queue, inbox_offset, cb, total, data, length);
+            });
+  in_callback = false;
 }
 
 } // namespace
@@ -245,8 +416,7 @@ am_init ()
   buffer_size = buffer_size_from_env ();
   segment_base
       = create_segment (am_segment, 3 * buffer_size, GASPI_MEM_UNINITIALIZED);
-  assembling.resize (state.nranks);
-  pending_reply.resize (state.nranks);
+  clients.resize (2 * std::size_t{ state.nranks });
   progress_thread = new std::thread (serve);
 }
 
@@ -269,17 +439,6 @@ am_finalize ()
   progress_thread = nullptr;
 }
 
-namespace
-{
-
-/* Thrown inside am_call when the target image is found to have
-   failed.  */
-struct target_failed
-{
-};
-
-} // namespace
-
 [[nodiscard]] am_buffer
 am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
 {
@@ -294,14 +453,20 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
     *status = st;
     return {};
   };
-  if (rank != state.rank && !on_progress_thread)
-    if (const int st = image_state (rank); st != 0)
-      return gone (st);
   if (rank == state.rank)
     /* Run locally; vector storage is suitably aligned for the
        handler.  */
     return am_handle (kind, initial_image_index (), payload.data (),
                       payload.size ());
+  if (in_callback)
+    fatal ("coindexed access from within a coarray callback is not "
+           "supported");
+  /* A request to the image whose request the progress thread serves is
+     a callback (see the protocol above).  */
+  const bool callback = serving != nullptr && rank == serving->caller;
+  if (!callback)
+    if (const int st = image_state (rank); st != 0)
+      return gone (st);
 
   /* The progress thread has its own area; application threads share
      area 0.  */
@@ -314,8 +479,10 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
     }
   const std::size_t base = area_offset (area);
   char *client = segment_base + base;
+  const gaspi_notification_id_t note = reply_note (area);
 
-  /* One message: header + payload, wait for the reply part.  */
+  /* One message: header + payload, wait for the reply part, serving
+     the callbacks that arrive meanwhile.  */
   struct reply_part
   {
     const char *data;
@@ -323,56 +490,101 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
   };
   const auto transact = [&] (am_kind k, std::uint32_t flags, const char *data,
                              std::size_t size) -> reply_part {
-    const std::size_t reply_rel = align_up (header_bytes + size, 64);
     am_header hdr{};
     hdr.kind = static_cast<std::uint32_t> (k);
     hdr.caller_image = initial_image_index ();
-    hdr.reply_notification = static_cast<std::uint32_t> (area);
-    const bool is_inline = size <= inline_capacity;
-    hdr.flags = flags | (is_inline ? flag_inline : 0U);
-    hdr.payload_offset = base + header_bytes;
+    hdr.reply_notification = note;
+    hdr.sequence = ++next_sequence[area];
     hdr.payload_size = size;
-    hdr.reply_offset = base + reply_rel;
-    hdr.reply_capacity = buffer_size - reply_rel;
-    if (size > 0)
-      std::memcpy (client + (is_inline ? sizeof hdr : header_bytes), data,
-                   size);
-    std::memcpy (client, &hdr, sizeof hdr);
-    /* Send and wait with timeouts, so that a target that dies does not
-       block us forever.  */
-    for (;;)
+    std::size_t reply_rel = 0;
+    if (callback)
       {
-        const gaspi_return_t ret
-            = gaspi_passive_send (am_segment, base, rank, header_bytes, 1000);
-        if (ret == GASPI_SUCCESS)
-          break;
-        if (!check_alive (rank))
+        /* Header and payload together into the caller's inbox.  */
+        const std::size_t message = sizeof hdr + size;
+        reply_rel = align_up (message, 64);
+        hdr.flags = flags;
+        hdr.reply_offset = base + reply_rel;
+        hdr.reply_capacity = buffer_size - reply_rel;
+        if (size > 0)
+          std::memcpy (client + sizeof hdr, data, size);
+        std::memcpy (client, &hdr, sizeof hdr);
+        const am_header &outer = *serving->hdr;
+        if (!write_to (progress_queue, rank, base, outer.reply_offset, message,
+                       static_cast<gaspi_notification_id_t> (
+                           outer.reply_notification + 1)))
           throw target_failed{};
-        if (ret != GASPI_TIMEOUT)
-          check_gaspi (ret, "gaspi_passive_send");
       }
-    const auto note = static_cast<gaspi_notification_id_t> (area);
-    gaspi_notification_id_t id = 0;
+    else
+      {
+        reply_rel = align_up (header_bytes + size, 64);
+        const bool is_inline = size <= inline_capacity;
+        hdr.flags = flags | (is_inline ? flag_inline : 0U);
+        hdr.payload_offset = base + header_bytes;
+        hdr.reply_offset = base + reply_rel;
+        hdr.reply_capacity = buffer_size - reply_rel;
+        if (size > 0)
+          std::memcpy (client + (is_inline ? sizeof hdr : header_bytes), data,
+                       size);
+        std::memcpy (client, &hdr, sizeof hdr);
+        /* Send and wait with timeouts, so that a target that dies does
+           not block us for ever.  */
+        for (;;)
+          {
+            const gaspi_return_t ret = gaspi_passive_send (
+                am_segment, base, rank, header_bytes, 1000);
+            if (ret == GASPI_SUCCESS)
+              break;
+            if (!check_alive (rank))
+              throw target_failed{};
+            if (ret != GASPI_TIMEOUT)
+              check_gaspi (ret, "gaspi_passive_send");
+          }
+      }
     liveness_probe probe (rank);
-    CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
-      const gaspi_return_t ret
-          = gaspi_notify_waitsome (am_segment, note, 1, &id, t);
-      if (ret == GASPI_TIMEOUT && !probe.alive ())
-        throw target_failed{};
-      return ret;
-    }));
-    gaspi_notification_t value = 0;
-    CAF_GASPI_CHECK (gaspi_notify_reset (am_segment, id, &value));
-    reply_part part{ .data = client + reply_rel + sizeof (reply_header),
-                     .header = {} };
-    std::memcpy (&part.header, client + reply_rel, sizeof part.header);
-    return part;
+    for (unsigned attempt = 0;; ++attempt)
+      {
+        gaspi_notification_id_t id = 0;
+        if (gaspi_notify_waitsome (am_segment, note, 2, &id, GASPI_TEST)
+            == GASPI_SUCCESS)
+          {
+            gaspi_notification_t value = 0;
+            CAF_GASPI_CHECK (gaspi_notify_reset (am_segment, id, &value));
+            if (value == 0)
+              continue;
+            if (id != note)
+              {
+                serve_callback (area, reply_rel);
+                continue;
+              }
+            reply_part part{ .data
+                             = client + reply_rel + sizeof (reply_header),
+                             .header = {} };
+            std::memcpy (&part.header, client + reply_rel, sizeof part.header);
+            /* Otherwise a late reply to a request that was given up.  */
+            if (part.header.sequence == hdr.sequence)
+              return part;
+            continue;
+          }
+        if (!probe.alive ())
+          throw target_failed{};
+        backoff (attempt, 64, 1024);
+      }
   };
 
   try
     {
-      /* Large payloads go ahead in parts, leaving room for a reply.  */
-      const std::size_t max_part = buffer_size - header_bytes - 4096;
+      /* Large payloads go ahead in parts, leaving room for a reply.  A
+         callback must fit the caller's inbox.  */
+      std::size_t max_part = buffer_size - header_bytes - 4096;
+      if (callback)
+        {
+          const std::uint64_t inbox = serving->hdr->reply_capacity;
+          if (inbox <= sizeof (am_header) + 64)
+            fatal ("no room for a coarray callback to image %d",
+                   static_cast<int> (rank) + 1);
+          max_part
+              = std::min<std::size_t> (max_part, inbox - sizeof (am_header));
+        }
       std::uint32_t flags = 0;
       const char *data = payload.data ();
       std::size_t size = payload.size ();
