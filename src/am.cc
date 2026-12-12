@@ -34,11 +34,14 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
      area 2  server area: incoming request header, payload and reply
 
    To call image T, a thread writes the payload at offset header_bytes
-   of its client area and the header at offset 0, then sends the header
-   with gaspi_passive_send.  The progress thread of T receives it with
-   gaspi_passive_receive, fetches the payload with gaspi_read, runs the
-   handler and writes the reply into the caller's client area with
-   gaspi_write_notify, using the notification id of that area.  Each
+   of its client area and the header at offset 0, then sends the first
+   header_bytes bytes with gaspi_passive_send.  The progress thread of T
+   receives them with gaspi_passive_receive, fetches the payload with
+   gaspi_read, runs the handler and writes the reply into the caller's
+   client area with gaspi_write_notify, using the notification id of
+   that area.  A payload that fits into the message after the header
+   (most scalar accesses) travels there instead, which saves the
+   gaspi_read and with it one network round trip.  Each
    client area has at most one request in flight; the progress thread
    serves one request at a time.  Separate client areas keep a nested
    request of the progress thread from waiting for the application
@@ -66,16 +69,21 @@ struct am_header
   std::uint32_t kind;
   std::int32_t caller_image;
   std::uint32_t reply_notification; /* Notification id of the area.  */
-  std::uint32_t flags;              /* flag_assembled.  */
+  std::uint32_t flags;              /* flag_assembled, flag_inline.  */
   std::uint64_t payload_offset;     /* In the caller's segment.  */
   std::uint64_t payload_size;
   std::uint64_t reply_offset;   /* In the caller's segment.  */
   std::uint64_t reply_capacity; /* Bytes available there.  */
 };
 static_assert (sizeof (am_header) <= header_bytes);
+/* Handlers need an aligned payload, also behind the header.  */
+static_assert (sizeof (am_header) % payload_alignment == 0);
 
 /* The request's payload was sent before in part_append messages.  */
 constexpr std::uint32_t flag_assembled = 1;
+/* The payload follows the header in the passive message.  */
+constexpr std::uint32_t flag_inline = 2;
+constexpr std::size_t inline_capacity = header_bytes - sizeof (am_header);
 
 /* Internal message kinds for transfers larger than the buffers.  */
 constexpr auto part_append = static_cast<am_kind> (100);
@@ -179,13 +187,15 @@ serve ()
         return;
 
       const auto caller = static_cast<std::size_t> (hdr.caller_image - 1);
-      char *payload = server + header_bytes;
-      if (header_bytes + hdr.payload_size > buffer_size)
+      const bool is_inline = (hdr.flags & flag_inline) != 0;
+      char *payload = server + (is_inline ? sizeof hdr : header_bytes);
+      if ((is_inline ? sizeof hdr : header_bytes) + hdr.payload_size
+          > (is_inline ? header_bytes : buffer_size))
         fatal ("request of %lu bytes from image %d exceeds the "
                "communication buffer",
                static_cast<unsigned long> (hdr.payload_size),
                hdr.caller_image);
-      if (hdr.payload_size > 0)
+      if (hdr.payload_size > 0 && !is_inline)
         {
           CAF_GASPI_CHECK (
               gaspi_read (am_segment, server_offset + header_bytes, from,
@@ -318,13 +328,15 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status)
     hdr.kind = static_cast<std::uint32_t> (k);
     hdr.caller_image = initial_image_index ();
     hdr.reply_notification = static_cast<std::uint32_t> (area);
-    hdr.flags = flags;
+    const bool is_inline = size <= inline_capacity;
+    hdr.flags = flags | (is_inline ? flag_inline : 0U);
     hdr.payload_offset = base + header_bytes;
     hdr.payload_size = size;
     hdr.reply_offset = base + reply_rel;
     hdr.reply_capacity = buffer_size - reply_rel;
     if (size > 0)
-      std::memcpy (client + header_bytes, data, size);
+      std::memcpy (client + (is_inline ? sizeof hdr : header_bytes), data,
+                   size);
     std::memcpy (client, &hdr, sizeof hdr);
     /* Send and wait with timeouts, so that a target that dies does not
        block us forever.  */
