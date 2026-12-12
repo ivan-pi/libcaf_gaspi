@@ -32,4 +32,5 @@ program collectives_more_types
   p = pt(me, [real(me), -1.0])
   call co_broadcast (p, 1)
   if (p%id /= 1 .or. any(p%x /= [1.0, -1.0])) error stop 5
+
 end program collectives_more_types

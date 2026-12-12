@@ -114,6 +114,7 @@ caf_test(collective_failed GASPI_ONLY IMAGES 4 7)
 # libcaf_shmem 16.2 supports only integer and real(4/8) in CO_SUM,
 # CO_MIN and CO_MAX.
 caf_test(collectives_more_types GASPI_ONLY)
+caf_test(broadcast_alloc_comp GASPI_ONLY)
 
 # A program started without any launcher runs as a single image.
 add_test(NAME hello.standalone COMMAND $<TARGET_FILE:hello>)

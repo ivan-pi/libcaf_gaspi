@@ -239,10 +239,10 @@ _gfortran_caf_finalize (void)
   am_finalize ();
   heap_finalize ();
   state.finalized = true;
-  /* With failed images GPI-2 may report errors on shutdown.  */
-  if (any_failed ())
-    (void)gaspi_proc_term (1000);
-  else
+  /* With failed images, GPI-2 1.8.0 may free memory twice in its
+     shutdown (seen intermittently with the TCP device); the process
+     ends right after this, so skip the shutdown then.  */
+  if (!any_failed ())
     CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
 }

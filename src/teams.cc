@@ -157,7 +157,12 @@ _gfortran_caf_form_team (int team_no, caf_team_t *team, int *new_index,
   std::vector<std::int64_t> pairs (2 * n, 0);
   pairs[2 * me] = team_no;
   pairs[(2 * me) + 1] = new_index != nullptr ? *new_index : 0;
-  pairs = team_sum_i64 (cur, std::move (pairs));
+  if (const int st = team_sum_i64 (cur, pairs); st != 0)
+    {
+      report_error (st, "FORM TEAM: failed image in the current team", stat,
+                    errmsg, errmsg_len);
+      return;
+    }
 
   /* Team number -> current indices of its images.  */
   std::map<int, std::vector<std::size_t>> by_number;

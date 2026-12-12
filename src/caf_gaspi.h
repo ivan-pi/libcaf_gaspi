@@ -331,8 +331,10 @@ void collectives_init ();
 [[nodiscard]] std::uint64_t sum_u64 (std::uint64_t value);
 /* Barrier and element-wise sum over the images of team T.  */
 void team_allreduce_barrier (const team &t);
-[[nodiscard]] std::vector<std::int64_t>
-team_sum_i64 (const team &t, std::vector<std::int64_t> values);
+/* Element-wise sum of VALUES over T, in place.  Returns 0 or
+   CAF_STAT_FAILED_IMAGE.  */
+[[nodiscard]] int team_sum_i64 (const team &t,
+                                std::vector<std::int64_t> &values);
 void wait_all_queues ();
 void barrier_all ();
 

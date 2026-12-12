@@ -572,15 +572,14 @@ team_allreduce_barrier (const team &t)
       nullptr, 0, 1, [] (char *, const char *, std::size_t) {}, t);
 }
 
-[[nodiscard]] std::vector<std::int64_t>
-team_sum_i64 (const team &t, std::vector<std::int64_t> values)
+[[nodiscard]] int
+team_sum_i64 (const team &t, std::vector<std::int64_t> &values)
 {
-  (void)allreduce (reinterpret_cast<char *> (values.data ()), values.size (),
-                   sizeof (std::int64_t),
-                   typed<std::int64_t> (
-                       [] (std::int64_t x, std::int64_t y) { return x + y; }),
-                   t);
-  return values;
+  return allreduce (reinterpret_cast<char *> (values.data ()), values.size (),
+                    sizeof (std::int64_t),
+                    typed<std::int64_t> (
+                        [] (std::int64_t x, std::int64_t y) { return x + y; }),
+                    t);
 }
 
 } // namespace caf_gaspi
@@ -631,13 +630,48 @@ _gfortran_caf_co_broadcast (gfc_descriptor_t *a, int source_image, int *stat,
                     errmsg_len);
       return;
     }
-  /* Every element carries a flag byte; the operation keeps the value
-     whose flag is set, i.e. the one from SOURCE_IMAGE.  */
   const std::size_t size = elem_size (a);
   const std::size_t n = count_elements (a);
+  const bool is_source = source_image == current_team->index + 1;
+
+  /* All images must pass A with the same shape and allocated storage.
+     gfortran 16 broadcasts allocatable components one by one with the
+     receiver's own (possibly unallocated) storage and never
+     reallocates them, so check first and let every image report the
+     same error instead of crashing or desynchronising the exchange.  */
+  {
+    const bool unusable
+        = size == 0 || (n > 0 && GFC_DESCRIPTOR_DATA (a) == nullptr);
+    std::vector<std::int64_t> h{ is_source ? static_cast<std::int64_t> (n) : 0,
+                                 unusable ? 1 : 0 };
+    if (const int st = team_sum_i64 (*current_team, h); st != 0)
+      {
+        finish_collective (st, stat, errmsg, errmsg_len);
+        return;
+      }
+    const int bad = h[1] != 0 || static_cast<std::size_t> (h[0]) != n;
+    std::vector<std::int64_t> agree{ bad };
+    if (const int st = team_sum_i64 (*current_team, agree); st != 0)
+      {
+        finish_collective (st, stat, errmsg, errmsg_len);
+        return;
+      }
+    if (agree[0] != 0)
+      {
+        report_error (1,
+                      "CO_BROADCAST: A is not allocated, or differs in shape "
+                      "from SOURCE_IMAGE (allocatable components are not "
+                      "reallocated by gfortran 16)",
+                      stat, errmsg, errmsg_len);
+        return;
+      }
+  }
+
+  /* Every element carries a flag byte; the operation keeps the value
+     whose flag is set, i.e. the one from SOURCE_IMAGE.  */
   const std::size_t rec = size + 1;
   std::vector<char> buf (std::max<std::size_t> (n * rec, 1));
-  const char flag = source_image == current_team->index + 1 ? 1 : 0;
+  const char flag = is_source ? 1 : 0;
   std::size_t k = 0;
   for_each_element (a, [&] (char *p) {
     buf[k * rec] = flag;
