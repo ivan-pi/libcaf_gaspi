@@ -192,6 +192,26 @@ for_each_element (const gfc_descriptor_t *d, F f)
     }
 }
 
+/* True if the elements of D lie one after the other in memory, in
+   array element order.  */
+[[nodiscard]] inline bool
+is_contiguous (const gfc_descriptor_t *d)
+{
+  if (GFC_DESCRIPTOR_RANK (d) == 0)
+    return true;
+  if (d->span != 0
+      && d->span != static_cast<index_type> (GFC_DESCRIPTOR_SIZE (d)))
+    return false;
+  index_type expected = 1;
+  for (int i = 0; i < GFC_DESCRIPTOR_RANK (d); ++i)
+    {
+      if (d->dim[i]._stride != expected)
+        return false;
+      expected *= GFC_DESCRIPTOR_EXTENT (d, i);
+    }
+  return true;
+}
+
 /* Copy the elements of D, in array element order, to OUT, STRIDE bytes
    apart (0: one after the other).  */
 inline void
@@ -199,10 +219,23 @@ pack (const gfc_descriptor_t *d, char *out, std::size_t stride = 0)
 {
   const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
   const std::size_t step = stride != 0 ? stride : elem;
-  for_each_element (d, [&] (const char *p) {
-    std::memcpy (out, p, elem);
-    out += step;
-  });
+  const std::size_t n = count_elements (d);
+  if (n == 0 || elem == 0)
+    return;
+  if (!is_contiguous (d))
+    {
+      for_each_element (d, [&] (const char *p) {
+        std::memcpy (out, p, elem);
+        out += step;
+      });
+      return;
+    }
+  const char *in = static_cast<const char *> (d->base_addr);
+  if (step == elem)
+    std::memcpy (out, in, n * elem);
+  else
+    for (std::size_t k = 0; k < n; ++k)
+      std::memcpy (out + (k * step), in + (k * elem), elem);
 }
 
 /* The inverse of pack: copy from IN to the elements of D.  */
@@ -211,10 +244,23 @@ unpack (const gfc_descriptor_t *d, const char *in, std::size_t stride = 0)
 {
   const std::size_t elem = GFC_DESCRIPTOR_SIZE (d);
   const std::size_t step = stride != 0 ? stride : elem;
-  for_each_element (d, [&] (char *p) {
-    std::memcpy (p, in, elem);
-    in += step;
-  });
+  const std::size_t n = count_elements (d);
+  if (n == 0 || elem == 0)
+    return;
+  if (!is_contiguous (d))
+    {
+      for_each_element (d, [&] (char *p) {
+        std::memcpy (p, in, elem);
+        in += step;
+      });
+      return;
+    }
+  char *out = static_cast<char *> (d->base_addr);
+  if (step == elem)
+    std::memcpy (out, in, n * elem);
+  else
+    for (std::size_t k = 0; k < n; ++k)
+      std::memcpy (out + (k * elem), in + (k * step), elem);
 }
 
 /* Make D describe a contiguous array of ELEM-byte elements with the
