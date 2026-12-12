@@ -31,7 +31,10 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <vector>
 
 namespace caf_gaspi
@@ -183,7 +186,91 @@ drain_queue ()
     (void)gaspi_wait (main_queue, 5000);
 }
 
+/* Barriers entered, per set of images (a key computed from their
+   ranks).  Barriers are collective, so all members of a set count the
+   same ones, also over different teams with the same members.  The
+   progress thread reads the counts for barrier_query requests: the map
+   is guarded, the counts are atomic and never move.  */
+std::mutex barriers_mutex;
+std::map<std::uint64_t, std::atomic<std::uint64_t>> barriers_entered;
+
+[[nodiscard]] std::uint64_t
+members_key (const std::vector<gaspi_rank_t> &members)
+{
+  /* FNV-1a.  */
+  std::uint64_t h = 0xcbf29ce484222325ULL;
+  for (const gaspi_rank_t r : members)
+    {
+      h ^= r;
+      h *= 0x100000001b3ULL;
+    }
+  return h;
+}
+
+[[nodiscard]] std::atomic<std::uint64_t> &
+entered_counter (const team &t)
+{
+  if (t.barriers_entered == nullptr)
+    {
+      t.members_key = members_key (t.members);
+      const std::lock_guard<std::mutex> lock (barriers_mutex);
+      t.barriers_entered = &barriers_entered[t.members_key];
+    }
+  return *t.barriers_entered;
+}
+
+/* Wait until every image of T that has not stopped or failed has
+   entered barrier NUMBER over T.  Needed when the barrier found a
+   stopped or failed image: the messages of that image are missing, and
+   with them what it would have passed on about the others.  Each other
+   image is asked (its progress thread answers) how many barriers over
+   these images it has entered.  */
+void
+wait_for_arrivals (const team &t, std::uint64_t number)
+{
+  am_buffer query (sizeof t.members_key);
+  std::memcpy (query.data (), &t.members_key, sizeof t.members_key);
+  for (const gaspi_rank_t r : t.members)
+    for (unsigned attempt = 0; r != state.rank; ++attempt)
+      {
+        if (image_state (r) != 0)
+          break;
+        int status = 0;
+        am_buffer request = query;
+        const am_buffer reply
+            = am_call (r, am_kind::barrier_query, request, &status);
+        std::uint64_t entered = 0;
+        if (status != 0 || reply.size () != sizeof entered)
+          break;
+        std::memcpy (&entered, reply.data (), sizeof entered);
+        if (entered >= number)
+          break;
+        const timespec pause{ .tv_sec = 0,
+                              .tv_nsec = attempt < 100 ? 100000 : 1000000 };
+        nanosleep (&pause, nullptr);
+      }
+}
+
 } // namespace
+
+[[nodiscard]] am_buffer
+handle_barrier_query (const char *payload, std::size_t size)
+{
+  std::uint64_t key = 0;
+  if (size != sizeof key)
+    fatal ("malformed barrier query");
+  std::memcpy (&key, payload, sizeof key);
+  std::uint64_t entered = 0;
+  {
+    const std::lock_guard<std::mutex> lock (barriers_mutex);
+    if (const auto it = barriers_entered.find (key);
+        it != barriers_entered.end ())
+      entered = it->second.load ();
+  }
+  am_buffer reply (sizeof entered);
+  std::memcpy (reply.data (), &entered, sizeof entered);
+  return reply;
+}
 
 void
 sync_init ()
@@ -227,6 +314,7 @@ team_sync (const team &t)
   constexpr std::size_t ch = barrier_channel;
   const auto n = static_cast<std::size_t> (t.size ());
   const auto me = static_cast<std::size_t> (t.index);
+  const std::uint64_t number = entered_counter (t).fetch_add (1) + 1;
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
   /* The status found so far travels with the messages: a gone image is
@@ -263,6 +351,10 @@ team_sync (const team &t)
                   && gaspi_proc_ping (r, 100) != GASPI_SUCCESS)
                 (void)check_alive (r);
         }
+      /* An image that is gone did not pass on what it knew: wait for
+         the others directly (F2023 11.7.11: the remaining images still
+         synchronise).  */
+      wait_for_arrivals (t, number);
     }
   std::atomic_thread_fence (std::memory_order_seq_cst);
   return result;
