@@ -1,0 +1,33 @@
+diff --git a/src/devices/tcp/tcp_device.c b/src/devices/tcp/tcp_device.c
+index 2b7b739..51cd838 100644
+--- a/src/devices/tcp/tcp_device.c
++++ b/src/devices/tcp/tcp_device.c
+@@ -577,6 +577,7 @@ tcp_dev_return_wc (struct tcp_cq *cq, tcp_dev_wc_t * wc)
+   }
+ 
+   *wc = *((tcp_dev_wc_t *) ret);
++  free (ret);
+ 
+   return 1;
+ }
+@@ -598,6 +599,11 @@ _tcp_dev_post_wc (uint64_t wr_id,
+   wc->wr_id = wr_id;
+   wc->status = status;
+   wc->opcode = opcode;
++  /* Set before publishing: the consumer frees the WC once removed.  */
++  if (opcode == TCP_DEV_WC_RECV)
++  {
++    wc->sender = wr_id;
++  }
+ 
+   /* TODO: better approach when queue is full ? */
+   while (insert_ringbuffer (cqs_map[cq_handle]->rbuf, wc) < 0)
+@@ -611,8 +617,6 @@ _tcp_dev_post_wc (uint64_t wr_id,
+   {
+     char ping = 1;
+ 
+-    wc->sender = wr_id;
+-
+     if (write (cqs_map[cq_handle]->pchannel->write, &ping, 1) < 1)
+     {
+       printf ("Failed to write cq notification\n");
