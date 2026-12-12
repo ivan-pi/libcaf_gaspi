@@ -15,3 +15,12 @@ builds.
   `sn_port + 512`.  libcaf_gaspi sets both from `CAF_GASPI_PORT`, which
   `cafrun` chooses.  Without the patch everything works, but only one
   job per host can run at a time.  To be proposed upstream.
+- `gpi2-1.8.0-tcp-wc-leak.patch`: the TCP device allocates a work
+  completion (`malloc` in `_tcp_dev_post_wc`) for every completed
+  operation and never frees it (`tcp_dev_return_wc` copies it out of the
+  ring buffer and drops the pointer).  Each `gaspi_write`, `gaspi_notify`,
+  passive send and so on leaks about 50 bytes on both sides, so a
+  long-running job grows without bound (cafbench reached 2 GB per image).
+  The patch frees the completion after copying it, and sets the `sender`
+  field before the completion is published instead of after.  Still
+  present on GPI-2 master; to be proposed upstream.

@@ -5,8 +5,11 @@ Living summary of the development plan. Decisions so far:
 - GPLv3 (or later) with the GCC Runtime Library Exception 3.1.
 - C++20 in GNU style; clang-format (GNU), clang-tidy and pre-commit.
 - CMake build; GCC >= 16 only (accessor-based coarray ABI).
-- GPI-2 >= 1.8 with the TCP device for development on one machine;
-  the libfabric `shm` provider later for performance.
+- GPI-2 >= 1.8 with the TCP device for development on one machine.
+- Scope: distributed (inter-node) communication. Parallelism inside an
+  image is the user's (e.g. OpenMP); single-node runs are better served
+  by GCC's `libcaf_shmem`. Single-node runs stay supported for
+  development and testing, but are not a performance target.
 
 ## Key design points
 
@@ -62,7 +65,7 @@ Living summary of the development plan. Decisions so far:
 | M5 | Collectives, `RANDOM_INIT` | done |
 | M6 | Teams | done |
 | M7 | Failed and stopped images | done |
-| M8 | Performance: libfabric shm, RDMA fast path, benchmarks | next |
+| M8 | Performance of inter-node communication | in progress |
 
 ## M9 (optional): introspection module
 
@@ -98,9 +101,34 @@ Not included: benchmarks (a separate driver program) and statistics
 
 ## Performance backlog (M8)
 
-- Direct `gaspi_read`/`gaspi_write` for plain contiguous coarray data,
-  skipping the request/reply round trip; batching; more GASPI queues.
-- libfabric `shm` build of GPI-2 for single-node runs.
+Measured with `bench/cafgbs.f90` against the GPI-2 micro-benchmarks
+(2 images):
+
+1. RDMA fast path (direct `gaspi_write`/`gaspi_read` for plain coarray
+   data): not possible with the accessor ABI, which never tells the
+   library the remote address. Needs a gfortran change; see the draft
+   proposal `docs/upstream-bugs/gfortran-direct-rma-proposal.md`
+   (PR 9). An 8-byte put costs 30 µs on TCP (raw write 15 µs) and
+   2.0 µs on libfabric shm (raw 0.4 µs).
+2. Large transfers: fewer copies (PR 9). 512 KB put 72 µs on shm and
+   145 µs on TCP (raw 41 and 65 µs).
+3. Atomics: one network atomic per uncontended update (PR 9).
+   Fetch-add 15 µs on TCP, 39 µs on shm (raw 13 and 34 µs).
+
+Still open:
+
+- Ideas from libcaf_shmem:
+  - Local fast path: for coindexed access to the calling image, call the
+    accessor in place instead of serialising a request (saves two
+    copies).
+  - Launcher-driven failure detection: when an image dies by a signal,
+    `cafrun` signals the survivors, which mark it failed at once instead
+    of after a 1–2 s ping.
+- Batching; more GASPI queues.
+- Out of scope (single-node performance, which `libcaf_shmem` covers):
+  a node-local shared-memory heap mapped by all images of a node,
+  node-local locks, events and barriers on process-shared futexes, and a
+  libfabric `shm` build of GPI-2.
 - Benchmark the collectives (later). Vectorise the local reduction step
   (`#pragma omp simd` or auto-vectorisation with `-march`), and use
   bandwidth-optimal algorithms for large arrays: reduce-scatter plus
