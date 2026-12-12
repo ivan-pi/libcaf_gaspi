@@ -69,6 +69,9 @@ GPI-2's own variables (e.g. `GASPI_TRACE`) work as usual.
 
 ## Development
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the code style and test
+conventions.
+
 The library is written in C++20 in GNU style. Formatting and static
 analysis are checked by [pre-commit](https://pre-commit.com/):
 
