@@ -10,15 +10,13 @@ It implements the coarray ABI of GCC 16 and later
 (`libgfortran/caf/libcaf.h`, vendored in `include/`). Older GCC
 versions use a different ABI and are not supported.
 
-**Status:** early development. Start-up, `this_image`, `num_images`,
-`SYNC ALL`, `SYNC MEMORY`, `STOP`, `ERROR STOP`, coarray allocation,
-coindexed reads and writes (scalars, sections, vector subscripts,
-characters, derived types with allocatable components), `SYNC IMAGES`,
-`LOCK`/`UNLOCK`, `CRITICAL`, events, atomic subroutines, collective
-subroutines, `RANDOM_INIT`, teams and failed/stopped images
-(`FAIL IMAGE`, `IMAGE_STATUS`, `FAILED_IMAGES`, `STOPPED_IMAGES`,
-`STAT_FAILED_IMAGE` and `STAT_STOPPED_IMAGE` from image control
-statements, coindexed accesses and collectives) work. See the [project plan](docs/plan.md) for the milestones.
+**Status:** feature-complete for what gfortran 16 can generate: all 45
+entry points are implemented (milestones M0–M7), including teams and
+failed/stopped images. The unit tests, 79 of 82 GCC coarray tests and
+94 of 99 OpenCoarrays tests pass. Known gaps are on the gfortran side:
+whole-object coindexed copies of derived types with allocatable
+components, and `CO_BROADCAST` into unallocated components. Next is
+performance (M8); see the [project plan](docs/plan.md).
 
 ## Requirements
 
