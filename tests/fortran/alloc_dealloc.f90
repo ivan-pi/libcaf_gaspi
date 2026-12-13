@@ -1,13 +1,14 @@
 ! Allocation and deallocation of coarrays; local access only.
 program alloc_dealloc
+  use iso_fortran_env, only: real64
   implicit none
   integer :: x[*]
-  real(8) :: s(100)[*]
+  real(real64) :: s(100)[*]
   integer, allocatable :: a(:)[:]
   real, allocatable :: b(:,:)[:,:]
   integer :: i, n, st
   x = this_image()
-  s = real(this_image(), 8)
+  s = real(this_image(), real64)
   do i = 1, 200
     n = 1 + mod(i * 37, 5000)
     allocate (a(n)[*])
@@ -23,5 +24,5 @@ program alloc_dealloc
     deallocate (a)
   end do
   if (x /= this_image()) error stop 4
-  if (any(s /= real(this_image(), 8))) error stop 5
+  if (any(s /= real(this_image(), real64))) error stop 5
 end program alloc_dealloc

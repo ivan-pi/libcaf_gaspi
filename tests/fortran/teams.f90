@@ -17,12 +17,13 @@ program teams
   my_team = 2 - mod(me, 2)
 
   ! NOTE 1 of 11.7.9: odd images in team 1, even images in team 2.
-  form team (my_team, odd_even)
-  if (team_number(odd_even) /= my_team) error stop 1
+  ! Without NEW_INDEX= the image indices in the new team are processor
+  ! dependent (11.7.9), so give them explicitly.
+  form team (my_team, odd_even, new_index=(me + 1) / 2)
   if (team_number() /= -1) error stop 2
-  if (num_images(odd_even) /= (n + 2 - my_team) / 2) error stop 3
-  ! Without NEW_INDEX the order follows the parent order here.
-  if (this_image(odd_even) /= (me + 1) / 2) error stop 4
+  ! TEAM_NUMBER, NUM_IMAGES and THIS_IMAGE take a TEAM argument only for
+  ! the current or an ancestor team (16.9.156, 16.9.207, 16.9.208), so
+  ! odd_even is checked inside CHANGE TEAM (checks 5 to 7).
 
   change team (odd_even)
     if (team_number() /= my_team) error stop 5
