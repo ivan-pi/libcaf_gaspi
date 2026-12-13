@@ -6,8 +6,16 @@ OpenCoarrays 2.11.0 tests were built with two independent coarray
 compilers and compared with gfortran 16.2 + libcaf_gaspi and
 gfortran 16.2 + libcaf_shmem:
 
-- Intel ifx 2026.1.0, `-coarray=shared`, run with `FOR_COARRAY_NUM_IMAGES`;
-- NAG Fortran 7.2 (build 7225), `-coarray`, run with `NAGFORTRAN_NUM_IMAGES`.
+- Intel ifx 2026.1.0, `-coarray=shared`, run with `FOR_COARRAY_NUM_IMAGES`.
+  The program starts `mpiexec.hydra -genv I_MPI_DEVICE shm -genv
+  I_MPI_FALLBACK disable`, so the images are processes of Intel MPI
+  2021.18 on its shared-memory transport, all on one node.
+- NAG Fortran 7.2 (build 7225), `-coarray` (Co-SMP mode), run with
+  `NAGFORTRAN_NUM_IMAGES`. The images are threads of one process.
+
+Image counts: 1, 2, 4 and 7 (as CTest) for `tests/fortran`; 1, 2 and 8
+for the GCC tests; the counts OpenCoarrays' CMake file gives for its
+tests. All runs were on one 8-core machine.
 
 Where results differ, the standard (F2023, J3/24-007) decides which side
 is wrong. ifx sets `STAT_FAILED_IMAGE` to -15: a negative value means
@@ -26,37 +34,40 @@ failed-image tests do not apply to ifx.
 All tests still pass with libcaf_gaspi and libcaf_shmem (`ctest`: 175 of
 175 enabled tests pass).
 
-## Tests in tests/fortran that are wrong but left alone
+`access_failed` check 3 expected `STAT_STOPPED_IMAGE` from a coindexed
+read of an image that has stopped. F2023 9.6 p6 defines only
+`STAT_FAILED_IMAGE` or zero for an image selector, `STAT_STOPPED_IMAGE`
+is only for statements that synchronise with the image (16.10.2.31), and
+5.3.7 NOTE 2 says the data of a stopped image remain available. The test
+now expects the read to succeed with STAT zero, and also writes to the
+stopped image with and without STAT= (fixed together with the runtime,
+below).
 
-- `access_failed` check 3 expects `STAT_STOPPED_IMAGE` from a coindexed
-  read of an image that has stopped. F2023 9.6 p6 defines only
-  `STAT_FAILED_IMAGE` or zero for an image selector, `STAT_STOPPED_IMAGE`
-  is only for statements that synchronise with the image (16.10.2.31),
-  and 5.3.7 NOTE 2 says the data of a stopped image remain available.
-  The read should succeed with STAT zero. libcaf_gaspi itself does the
-  same thing (`src/am.cc`, "coindexed access to a stopped image"), so
-  fixing the test needs a runtime change first; see below.
+## Tests in tests/fortran that are not portable but left alone
+
 - `failed_holder` hard-codes `STAT_UNLOCKED_FAILED_IMAGE = 6002` (the
   libcaf.h value) because gfortran 16 lacks the constant. Other
   compilers use other values (ifx 783, NAG 313).
 - `heap_exhausted` checks for "heap" in ERRMSG, which is processor
   dependent; it is already marked `GASPI_ONLY`.
 
-## libcaf_gaspi: access to a stopped image
+## libcaf_gaspi: access to a stopped image (fixed)
 
 Since the failed/stopped-image work on 2026-12-12, a coindexed access to
-an image that has initiated normal termination stops the program
-("coindexed access to a stopped image") or, with STAT=, returns
+an image that had initiated normal termination stopped the program
+("coindexed access to a stopped image") or, with STAT=, returned
 `STAT_STOPPED_IMAGE`. The standard keeps that data available (5.3.7
-NOTE 2). This breaks tests that passed with earlier builds:
+NOTE 2). A stopped image's progress thread keeps serving requests until
+every image has terminated (`finalize_runtime` waits for all images
+before `am_finalize`), so `am_call` now refuses only failed images. This
+fixes tests that passed with earlier builds and with libcaf_shmem, ifx
+and NAG:
 
-- GCC: `coarray/coindexed_3.f08` (2 and 8 images),
-  `coarray/get_to_indirect_array.f90` (2 and 8 images);
+- GCC: `coarray/coindexed_3.f08`, `coarray/get_to_indirect_array.f90`
+  (2 and 8 images);
 - OpenCoarrays: `co_reduce-factorial`, `co_reduce-factorial-int8`,
   `co_reduce-factorial-int64`, `co_reduce_res_im`, `hello_multiverse`,
   `syncall`, `syncimages`, `issue-700-allow-multiple-scalar-dim-array-gets`.
-
-All of these pass with libcaf_shmem, ifx and NAG.
 
 ## Compiler bugs found by the unit tests
 
@@ -108,6 +119,9 @@ panics on `associate_1.f90`, `scalar_alloc_1.f90`,
 
 ## OpenCoarrays 2.11.0
 
+Draft issues for the tests that are at fault are collected in
+`compiler-issues/`.
+
 Besides the stopped-image regression above:
 
 - `teams_num_images` and `teams_this_image` call `NUM_IMAGES(team)` and
@@ -115,6 +129,10 @@ Besides the stopped-image regression above:
   `NUM_IMAGES(team_number)` with a child team number from the initial
   team. Both are non-conforming (16.9.156, 16.9.208); ifx and NAG
   reject them at run time. Same mistake as our `teams` test had.
+- `image_fail_and_stopped_images_test_1` lets images reach END PROGRAM
+  while others still call `STOPPED_IMAGES()`, which may then report more
+  than the one image the test expects (16.9.199). Fails with
+  libcaf_gaspi and ifx.
 - `duplicate_syncimages` fails with libcaf_gaspi, ifx and NAG: the image
   list contains repeated values, which 11.7.4 p1 forbids, so a
   processor need not report it.

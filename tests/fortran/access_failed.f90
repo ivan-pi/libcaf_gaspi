@@ -1,13 +1,17 @@
-! Coindexed reads and writes with STAT= to a stopped and to a failed
-! image give STAT_STOPPED_IMAGE / STAT_FAILED_IMAGE (F2023 9.6).
+! Coindexed reads and writes with STAT= to a failed image give
+! STAT_FAILED_IMAGE (F2023 9.6).  The data of a stopped image remain
+! available (5.3.7, NOTE 2): accesses to it succeed, with STAT zero.
 program access_failed
-  use iso_fortran_env, only: stat_failed_image, stat_stopped_image
+  use iso_fortran_env, only: stat_failed_image
   implicit none
   integer :: x[*], me, n, st, v, k
+  integer, allocatable :: y(:)[:]
   me = this_image()
   n = num_images()
   if (n < 4) stop
   x = me
+  allocate (y(n)[*])
+  y = 0
   sync all
   if (me == n) fail image
   if (me == n - 1) stop
@@ -19,8 +23,16 @@ program access_failed
   if (st /= stat_failed_image) error stop 1
   x[n, stat=st] = 1
   if (st /= stat_failed_image) error stop 2
+  st = -1
   v = x[n - 1, stat=st]
-  if (st /= stat_stopped_image) error stop 3
+  if (st /= 0 .or. v /= n - 1) error stop 3
+  ! Each image writes its own element on the stopped image and reads
+  ! it back, with and without STAT=.
+  y(me)[n - 1, stat=st] = 10 * me
+  if (st /= 0) error stop 5
+  if (y(me)[n - 1] /= 10 * me) error stop 6
+  v = x[n - 1]
+  if (v /= n - 1) error stop 7
   ! Healthy images still work.
   v = x[1, stat=st]
   if (st /= 0 .or. v /= 1) error stop 4
