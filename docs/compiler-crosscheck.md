@@ -1,0 +1,127 @@
+# Cross-check with ifx and NAG
+
+The unit tests in `tests/fortran`, the run tests of GCC 16.2's coarray
+testsuite (`gfortran.dg/coarray/` and `gfortran.dg/coarray_*`) and the
+OpenCoarrays 2.11.0 tests were built with two independent coarray
+compilers and compared with gfortran 16.2 + libcaf_gaspi and
+gfortran 16.2 + libcaf_shmem:
+
+- Intel ifx 2026.1.0, `-coarray=shared`, run with `FOR_COARRAY_NUM_IMAGES`;
+- NAG Fortran 7.2 (build 7225), `-coarray`, run with `NAGFORTRAN_NUM_IMAGES`.
+
+Where results differ, the standard (F2023, J3/24-007) decides which side
+is wrong. ifx sets `STAT_FAILED_IMAGE` to -15: a negative value means
+the processor cannot detect failed images (16.10.2.28), so the
+failed-image tests do not apply to ifx.
+
+## Tests in tests/fortran that were wrong (fixed)
+
+| Test | Problem | Fix |
+|---|---|---|
+| `alloc_dealloc`, `collectives`, `collectives_more_types`, `get_put_scalar`, `heap_exhausted`, `large_transfer` | Literal kind 8 (`real(8)`, `1000000000_8`, `real(x, 8)`). Kind values are processor dependent; NAG numbers kinds 1, 2, 3 and rejects 8. | `real64` / `int64` from `ISO_FORTRAN_ENV`. |
+| `failed_holder` | `ATOMIC_ADD` and `ATOMIC_REF` on a default integer. ATOM must have kind `ATOMIC_INT_KIND` (16.9.20, 16.9.26); it is 64-bit in NAG. | `integer(atomic_int_kind) :: taken[*]`. |
+| `teams` | `TEAM_NUMBER(odd_even)`, `NUM_IMAGES(odd_even)` and `THIS_IMAGE(odd_even)` before `CHANGE TEAM`: the TEAM argument must identify the current or an ancestor team (16.9.156, 16.9.207, 16.9.208), not a child team. The test also assumed that without `NEW_INDEX=` the images keep their parent order, which is processor dependent (11.7.9 p4). | Checks 1, 3 and 4 dropped (checks 5 to 7 inside `CHANGE TEAM` cover them); `NEW_INDEX=` given explicitly. |
+| `critical_teams` | `total[1, team_number=-1]` inside `CHANGE TEAM`. In a child team `TEAM_NUMBER=` must name a sibling team (9.6 p3); -1 is the initial team, not a sibling. | `total[1, team=initial]` with `initial = get_team(initial_team)`. The test now also passes with libcaf_shmem, so its shmem runs are enabled. |
+
+All tests still pass with libcaf_gaspi and libcaf_shmem (`ctest`: 175 of
+175 enabled tests pass).
+
+## Tests in tests/fortran that are wrong but left alone
+
+- `access_failed` check 3 expects `STAT_STOPPED_IMAGE` from a coindexed
+  read of an image that has stopped. F2023 9.6 p6 defines only
+  `STAT_FAILED_IMAGE` or zero for an image selector, `STAT_STOPPED_IMAGE`
+  is only for statements that synchronise with the image (16.10.2.31),
+  and 5.3.7 NOTE 2 says the data of a stopped image remain available.
+  The read should succeed with STAT zero. libcaf_gaspi itself does the
+  same thing (`src/am.cc`, "coindexed access to a stopped image"), so
+  fixing the test needs a runtime change first; see below.
+- `failed_holder` hard-codes `STAT_UNLOCKED_FAILED_IMAGE = 6002` (the
+  libcaf.h value) because gfortran 16 lacks the constant. Other
+  compilers use other values (ifx 783, NAG 313).
+- `heap_exhausted` checks for "heap" in ERRMSG, which is processor
+  dependent; it is already marked `GASPI_ONLY`.
+
+## libcaf_gaspi: access to a stopped image
+
+Since the failed/stopped-image work on 2026-12-12, a coindexed access to
+an image that has initiated normal termination stops the program
+("coindexed access to a stopped image") or, with STAT=, returns
+`STAT_STOPPED_IMAGE`. The standard keeps that data available (5.3.7
+NOTE 2). This breaks tests that passed with earlier builds:
+
+- GCC: `coarray/coindexed_3.f08` (2 and 8 images),
+  `coarray/get_to_indirect_array.f90` (2 and 8 images);
+- OpenCoarrays: `co_reduce-factorial`, `co_reduce-factorial-int8`,
+  `co_reduce-factorial-int64`, `co_reduce_res_im`, `hello_multiverse`,
+  `syncall`, `syncimages`, `issue-700-allow-multiple-scalar-dim-array-gets`.
+
+All of these pass with libcaf_shmem, ifx and NAG.
+
+## Compiler bugs found by the unit tests
+
+| Compiler | Test | Bug |
+|---|---|---|
+| ifx | `fail_image`, `access_failed`, `collective_failed`, `failed_atomics`, `barrier_failed` | `if (cond) fail image` is rejected (error #6343). FAIL IMAGE is an action statement (R515) and may follow a logical IF. |
+| ifx | `collectives_more_types` | `CO_MAX`/`CO_MIN` on a character variable leave it unchanged (16.9.53, 16.9.54 allow character). |
+| ifx | `failed_holder` | LOCK of a lock held by a failed image gives `STAT_LOCKED_OTHER_IMAGE` instead of `STAT_UNLOCKED_FAILED_IMAGE` (11.7.10); moot since ifx does not detect failed images. |
+| NAG | `collectives` | `CO_SUM` of a 100000-element real(real64) local array in the main program gives wrong sums (small and allocatable arrays are fine). |
+| NAG | `collectives_more_types` | Two zero-size collectives in a row hang. |
+| NAG | `random_init` | Repeated `RANDOM_INIT(.false., .false.)` gives the same seed; 16.9.167 case (iv) requires a new one. |
+| NAG | `get_put_array`, `callback_crossed` | Compiler panic on a coindexed reference with a vector subscript ("evcoindexed with bad N_COINDEXED parent"). |
+| NAG | `access_failed`, `failed_holder` | A coindexed read with STAT= from a failed image gives STAT zero, not `STAT_FAILED_IMAGE` (9.6 p6). |
+| NAG | `collective_failed` | Collectives with STAT= hang when an image has failed (16.6 requires `STAT_FAILED_IMAGE`). |
+| NAG | `teams` (1 image) | "FORM TEAM is not available in single image mode". |
+| NAG | `fail_image`, `failed_atomics`, `barrier_failed` | Not bugs: all checks pass, but NAG ends the run with status 2 when an image failed. The exit status is processor dependent. |
+
+## GCC coarray testsuite
+
+Run tests only, with 1, 2 and 8 images. The `gfortran.dg/coarray_*`
+tests are mostly written for `-fcoarray=single` or `-lcaf_single` and
+fail with more than one image on every setup; they say nothing about the
+libraries.
+
+Tests whose own code is not portable (gfortran-specific):
+
+- `allocate_errgmsg.f90`: compares ERRMSG with gfortran's exact text.
+- `sizeof_1.f90`: uses the `SIZEOF` extension.
+- `coarray_allocated.f90`: `ALLOCATED(a[1])`, rejected by both ifx and
+  NAG (a coindexed object as the argument; doubtful under 16.9.11).
+- `coindexed_5.f90`, `codimension.f90`, `atomic_2.f90` (IAND of int64
+  and default integer), `codimension_3.f90`: rejected by NAG and/or ifx
+  for reasons that look like real constraint violations; not analysed
+  further.
+
+Compiler bugs seen (unverified beyond the failing check): ifx gives
+wrong results on strided/negative-stride coindexed sections
+(`get_array`, `send_array`, `sendget_array`), wrong `LCOBOUND` for a
+`class(t) :: x(:)[4,2:*]` dummy (`poly_run_1`), and has internal
+compiler errors on `co_reduce_string.f90` and `codimension.f90`. NAG
+panics on `associate_1.f90`, `scalar_alloc_1.f90`,
+`get_with_fn_parameter.f90` and `coarray_40.f90`, generates bad C for
+`image_status_2.f08`, `lib_realloc_1.f90`, `pr85510.f90`,
+`registering_1.f90` and `coarray_allocate_4.f08`, and wrongly rejects
+`STAT=` in `a[1, team=team, stat=s]` (`coindexed_3.f08`,
+`coarray_stat_2.f90`). ifx and NAG both reject `LCOBOUND(b%a%i)` in
+`subobject_1.f90`, although 5.4.7 p6 makes `b%a%i` a coarray
+(no allocatable or pointer component selection after `b%a`).
+
+## OpenCoarrays 2.11.0
+
+Besides the stopped-image regression above:
+
+- `teams_num_images` and `teams_this_image` call `NUM_IMAGES(team)` and
+  `THIS_IMAGE(team)` with a child team before `CHANGE TEAM`, and
+  `NUM_IMAGES(team_number)` with a child team number from the initial
+  team. Both are non-conforming (16.9.156, 16.9.208); ifx and NAG
+  reject them at run time. Same mistake as our `teams` test had.
+- `duplicate_syncimages` fails with libcaf_gaspi, ifx and NAG: the image
+  list contains repeated values, which 11.7.4 p1 forbids, so a
+  processor need not report it.
+- `co_broadcast_allocatable_components` is the known gfortran bug (see
+  `shmem-differences.md`); ifx and NAG pass it.
+- `co_sum` and `random_init` fail with NAG (the NAG bugs above).
+- `teams_coindexed`, `test_teams_1`, `co_reduce`, `co_reduce_string`
+  and `co_broadcast_derived_type` do not compile with either ifx or NAG;
+  ifx does not compile the failed-image tests (`fail image` after a
+  logical IF, as above).

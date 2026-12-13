@@ -114,8 +114,7 @@ caf_test(collective_failed GASPI_ONLY IMAGES 4 7)
 caf_test(collectives_more_types GASPI_ONLY)
 caf_test(broadcast_alloc_comp GASPI_ONLY)
 caf_test(failed_holder GASPI_ONLY IMAGES 3 4 7)
-# libcaf_shmem 16.2 does not resolve TEAM_NUMBER= in image selectors.
-caf_test(critical_teams SHMEM_BROKEN_FROM 1 IMAGES 2 4)
+caf_test(critical_teams IMAGES 2 4)
 caf_test(error_stop_high EXIT_CODE 200 GASPI_ONLY IMAGES 2 4)
 caf_test(callback_crossed IMAGES 2 4)
 # libcaf_shmem 16.2 puts such components in its shared heap too.

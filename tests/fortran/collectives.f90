@@ -4,6 +4,7 @@
 ! as arguments need trampolines on an executable stack, which sanitizer
 ! builds do not provide.
 module collectives_ops
+  use iso_fortran_env, only: int64, real64
   implicit none
 contains
   pure function mult (a, b)
@@ -12,8 +13,8 @@ contains
     mult = a * b
   end function mult
   pure function maxd (a, b)
-    real(8), intent(in) :: a, b
-    real(8) :: maxd
+    real(real64), intent(in) :: a, b
+    real(real64) :: maxd
     maxd = max(a, b)
   end function maxd
 end module collectives_ops
@@ -22,9 +23,9 @@ program collectives
   use collectives_ops
   implicit none
   integer :: me, n, i, k, st, ia(5), ib(7), mref(4, 3)
-  integer(8) :: i8
+  integer(int64) :: i8
   real :: r(3)
-  real(8) :: d, big(100000)
+  real(real64) :: d, big(100000)
   integer :: m(4, 3)
   me = this_image()
   n = num_images()
@@ -32,9 +33,9 @@ program collectives
   i = me
   call co_sum (i)
   if (i /= n * (n + 1) / 2) error stop 1
-  i8 = int(me, 8) * 1000000000_8
+  i8 = int(me, int64) * 1000000000_int64
   call co_max (i8)
-  if (i8 /= int(n, 8) * 1000000000_8) error stop 2
+  if (i8 /= int(n, int64) * 1000000000_int64) error stop 2
   ia = [(me * k, k = 1, 5)]
   call co_min (ia)
   if (any(ia /= [(k, k = 1, 5)])) error stop 3
@@ -51,9 +52,9 @@ program collectives
   if (d /= 0.5d0 * n) error stop 6
 
   ! Large array (more than one chunk) and a strided section.
-  big = real(me, 8)
+  big = real(me, real64)
   call co_sum (big)
-  if (any(big /= real(n * (n + 1) / 2, 8))) error stop 8
+  if (any(big /= real(n * (n + 1) / 2, real64))) error stop 8
   ib = me
   call co_sum (ib(1:7:3))
   if (any(ib(1:7:3) /= n * (n + 1) / 2) .or. ib(2) /= me) error stop 9
@@ -72,7 +73,7 @@ program collectives
   i = me
   call co_reduce (i, mult)
   if (i /= product([(k, k = 1, n)])) error stop 13
-  d = real(me, 8)
+  d = real(me, real64)
   call co_reduce (d, maxd, result_image=n)
-  if (me == n .and. d /= real(n, 8)) error stop 14
+  if (me == n .and. d /= real(n, real64)) error stop 14
 end program collectives

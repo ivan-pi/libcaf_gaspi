@@ -3,21 +3,24 @@
 ! image increments a counter on image 1 of the initial team inside the
 ! block, with a pause between read and write; an overlap loses updates.
 program critical_teams
-  use iso_fortran_env, only: team_type
+  use iso_fortran_env, only: team_type, initial_team
   implicit none
   integer, parameter :: rounds = 10
-  type(team_type) :: t
+  type(team_type) :: t, initial
   integer :: total[*]
   integer :: i, v
   total = 0
+  initial = get_team(initial_team)
   form team (2 - mod(this_image(), 2), t)
   sync all
   change team (t)
     do i = 1, rounds
       critical
-        v = total[1, team_number=-1]
+        ! TEAM_NUMBER= in a child team names only a sibling team (9.6),
+        ! so the initial team is given by TEAM=.
+        v = total[1, team=initial]
         call execute_command_line ('sleep 0.01')
-        total[1, team_number=-1] = v + 1
+        total[1, team=initial] = v + 1
       end critical
     end do
   end team
