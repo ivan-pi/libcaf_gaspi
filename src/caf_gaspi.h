@@ -464,9 +464,9 @@ void am_init ();
 void am_finalize ();
 /* Send PAYLOAD to RANK, run the handler for KIND there, return the
    reply.  The handler may overwrite PAYLOAD when RANK is this image.
-   If the target image has stopped or failed: with STATUS, set it to
-   CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE and return an empty
-   reply; without, terminate with an error.  */
+   If the target image has failed: with STATUS, set it to
+   CAF_STAT_FAILED_IMAGE and return an empty reply; without, terminate
+   with an error.  A stopped image is still served (F2023 5.3.7).  */
 [[nodiscard]] am_buffer am_call (gaspi_rank_t rank, am_kind kind,
                                  am_buffer &payload, int *status = nullptr);
 /* Handler for one request, defined in rma.cc.  PAYLOAD is writable and
