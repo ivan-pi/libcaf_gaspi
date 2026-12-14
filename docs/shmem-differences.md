@@ -16,28 +16,7 @@ two libraries differ, the test is adjusted as follows.
 | `large_transfer` | Intermittent segmentation fault (about 1 run in 3 under parallel `ctest`) with 40 MiB coindexed transfers on one image. | Disabled for shmem. |
 | `heap_exhausted` | Has no fixed-size heap; a 1 TiB `ALLOCATE` succeeds lazily. | libcaf_gaspi only. |
 
-## gfortran 16.2 bugs found so far
+## gfortran 16.2 bugs
 
-- A coindexed substring used as an rvalue (`name[i](1:5)`) fails to
-  compile with "size of variable caf_res is too large".
-  `derived_type_access.f90` avoids it.
-- For a `class(t) :: x(:)[*]` dummy argument, `x(:)[n]` is sent to
-  image `n + 1` (the generated code uses a lower cobound of 0). GCC's
-  testsuite does not notice because it runs `dummy_3.f90` with 8 images
-  where all images hold the same data; with 1 image both libcaf_shmem
-  and libcaf_gaspi report an invalid image index.
-- `NUM_IMAGES (TEAM_NUMBER=n)` with the keyword is rejected at compile
-  time ("Cannot find keyword named 'team_number'"); positional
-  `NUM_IMAGES (n)` works.
-- `CO_BROADCAST` of a derived type with allocatable components
-  broadcasts the components one by one into each receiver's own storage
-  and never (re)allocates them, as F2023 16.9.54 requires. It only works
-  when every image already has the components allocated with the
-  source's shapes and lengths; libcaf_gaspi reports an error otherwise
-  (libcaf_shmem hangs or crashes). OpenCoarrays'
-  `co_broadcast_allocatable_components` hits this.
-- Two `CO_BROADCAST` calls on a derived type with an allocatable
-  component in one scope crash the compiler (internal compiler error in
-  `gimplify_var_or_parm_decl`).
-- `call atomic_cas (a[1], old, 100 * n, -me)`, with expressions as
-  COMPARE and NEW, crashes with both libraries; with variables it works.
+The gfortran bugs found by these tests are in
+[`compiler-issues/`](compiler-issues/README.md).
