@@ -18,6 +18,13 @@ We found this while running the EPCC cafbench micro-benchmarks. Their
 declared `dimension(:), codimension[*]`. The program crashed under both
 libcaf_shmem and libcaf_gaspi.
 
+A local multigrid test program, `npb_mg.f90` (2026-12-14), hits it too: its halo exchange reads
+`xs(k)[i, j, l]%a(...)` from a dummy `type(grid3) :: xs(:)[pg(1), pg(2), *]`
+and crashes in `_caf_accessor_main_xs_1` with libcaf_gaspi and
+libcaf_shmem on any number of images. With the dummy declared
+`allocatable :: xs(:)[:, :, :]` it passes with libcaf_gaspi on 1, 2 and
+4 images.
+
 Workaround used in cafbench: declare the source dummy as
 `allocatable, dimension(:), codimension[:]`. Every actual argument there is
 an allocatable coarray, so this works.

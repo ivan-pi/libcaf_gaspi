@@ -512,7 +512,17 @@ user_combiner (const gfc_descriptor_t *a, user_op op, int flags)
     return user_by_ref<float> (op);
   if (type == BT_REAL && size == 8)
     return user_by_ref<double> (op);
-  if (type != BT_REAL)
+  /* A COMPLEX function result is returned like a C _Complex value (in
+     SSE registers on x86-64), not like an integer of the same size.  */
+  if (type == BT_COMPLEX && size == 8)
+    return by_value ? user_by_value<__complex__ float> (op)
+                    : user_by_ref<__complex__ float> (op);
+  if (type == BT_COMPLEX && size == 16)
+    return by_value ? user_by_value<__complex__ double> (op)
+                    : user_by_ref<__complex__ double> (op);
+  if (type == BT_INTEGER && size == 16)
+    return by_value ? user_by_value<uint128> (op) : user_by_ref<uint128> (op);
+  if (type != BT_REAL && type != BT_COMPLEX)
     switch (size)
       {
       case 1:

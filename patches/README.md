@@ -15,6 +15,19 @@ builds.
   `sn_port + 512`.  libcaf_gaspi sets both from `CAF_GASPI_PORT`, which
   `cafrun` chooses.  Without the patch everything works, but only one
   job per host can run at a time.  To be proposed upstream.
+- `gpi2-1.8.0-tcp-atomics.patch`: the TCP device thread carries out
+  `gaspi_atomic_fetch_add` and `gaspi_atomic_compare_swap` as plain
+  loads and stores (`*ptr += value`, `if (*ptr == cmp) *ptr = swap`).
+  That is atomic only with respect to other GASPI atomics, which the
+  same thread serialises.  A store by the owning process to another
+  part of the same 64-bit word between the load and the store is lost.
+  libcaf_gaspi keeps a 4-byte Fortran atomic variable in one half of
+  such a word, so a plain assignment to the variable next to it can be
+  undone by a remote `ATOMIC_ADD` (found by a coarray test with 2 images:
+  `two(1)[1] = v` on image 1 while image 2 runs `ATOMIC_ADD
+  (two(2)[1], 1)`).  The patch uses `__atomic_fetch_add` and
+  `__atomic_compare_exchange_n` for both the local and the remote
+  case.  Still present on GPI-2 master; to be proposed upstream.
 - `gpi2-1.8.0-tcp-wc-leak.patch`: the TCP device allocates a work
   completion (`malloc` in `_tcp_dev_post_wc`) for every completed
   operation and never frees it (`tcp_dev_return_wc` copies it out of the
