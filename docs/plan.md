@@ -92,12 +92,19 @@ built by default (`-DCAF_GASPI_INFO=OFF` leaves it out); compile with
 Test: `tests/fortran/introspection.f90`.
 
 - Topology: host name of an image, images sharing this image's node and
-  this image's index among them (`gaspi_proc_local_rank`,
-  `gaspi_proc_local_num`, the machine file), NUMA socket
+  this image's index among them (the GPI-2 machine file), NUMA socket
   (`gaspi_numa_socket`); all in image indices of the current team.
 - Substrate: libcaf_gaspi and GPI-2 versions (`gaspi_version`), network
   device (`gaspi_network_type`: TCP, InfiniBand, libfabric), limits
-  (segments, queues, notifications).
+  (segments, queues, notifications), and a one-line summary.
+
+One module, no separate GASPI and GPI-2 layers (GPI-2 is the only GASPI
+implementation), but each value says where it comes from: **GASPI**
+(the specification's `gaspi_*` queries, which any implementation
+answers), **GPI-2** (the implementation: `gaspi_version` is GPI-2's
+version, the network device, the machine file and the
+`gaspi_numa_socket` extension) or **libcaf_gaspi**. GPI-2 1.8 has no
+GPU (GPUDirect) build option to report.
 - Memory: symmetric heap size, bytes in use and high-water mark.
 
 Not included: benchmarks (a separate driver program) and statistics
@@ -105,16 +112,19 @@ Not included: benchmarks (a separate driver program) and statistics
 
 Interface (image indices of the current team):
 
-| Procedure | Returns |
-|---|---|
-| `caf_host_name([image])` | host of an image, from the GPI-2 machine file |
-| `caf_node_images()` | images on this image's host, increasing |
-| `caf_node_image_index()` | this image's index in `caf_node_images()` |
-| `caf_numa_socket()` | `gaspi_numa_socket`, -1 if images are not bound |
-| `caf_library_version()`, `caf_gpi2_version()` | e.g. `0.1.0`, `1.8.0` |
-| `caf_network()` | `TCP`, `InfiniBand`, `RoCE` or `libfabric` |
-| `caf_limits()` | `caf_limits_type`: segments, queues, queue size, notifications, transfer sizes |
-| `caf_heap_size()`, `caf_heap_in_use()`, `caf_heap_high_water()` | bytes (`int64`) |
+| Procedure | Source | Returns |
+|---|---|---|
+| `caf_substrate()` | all | e.g. `GASPI 17.1 via GPI-2 1.8.0 (TCP)` |
+| `caf_gaspi_specification` (constant) | GASPI | `17.1` (not queryable) |
+| `caf_limits()` | GASPI | `caf_limits_type`: segments, queues, queue size, notifications, transfer sizes |
+| `caf_gpi2_version()` | GPI-2 | `gaspi_version`, e.g. `1.8.0` |
+| `caf_network()` | GPI-2 | `TCP`, `InfiniBand`, `RoCE` or `libfabric` |
+| `caf_host_name([image])` | GPI-2 | host of an image, from the machine file |
+| `caf_node_images()` | GPI-2 | images on this image's host, increasing |
+| `caf_node_image_index()` | GPI-2 | this image's index in `caf_node_images()` |
+| `caf_numa_socket()` | GPI-2 | `gaspi_numa_socket`, -1 if images are not bound |
+| `caf_library_version()` | libcaf_gaspi | e.g. `0.1.0` |
+| `caf_heap_size()`, `caf_heap_in_use()`, `caf_heap_high_water()` | libcaf_gaspi | bytes (`int64`) |
 
 libcaf_gaspi exports the queries the module needs in
 `include/caf_gaspi_query.h` (heap usage, GASPI values, current team's
