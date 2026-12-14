@@ -13,7 +13,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi (fixed) | PASS | |
 | gfortran 16.2 + libcaf_shmem | FAIL | wrong result |
-| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | runtime error ("Data type not yet supported for co_reduce") |
 | ifx 2026.1 | FAIL | wrong result, see [ifx-co-reduce-complex.md](ifx-co-reduce-complex.md) |
 | nagfor 7.2 | PASS | |
 

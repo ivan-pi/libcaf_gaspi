@@ -13,7 +13,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | PASS | |
 | gfortran 16.2 + libcaf_shmem | FAIL | crash (SIGSEGV) from 2 images on; 1 image passes |
-| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | PASS | |
 | ifx 2026.1 | PASS | |
 | nagfor 7.2 | PASS | |
 

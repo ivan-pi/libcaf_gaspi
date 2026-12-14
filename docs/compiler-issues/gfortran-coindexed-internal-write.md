@@ -13,7 +13,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | FAIL | wrong result from 2 images (the variable is unchanged) |
 | gfortran 16.2 + libcaf_shmem | PASS | by accident, see below |
-| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | wrong result from 2 images |
 | ifx 2026.1 | FAIL | wrong result from 2 images ([ifx report](ifx-coindexed-internal-write.md)) |
 | nagfor 7.2 | PASS | |
 

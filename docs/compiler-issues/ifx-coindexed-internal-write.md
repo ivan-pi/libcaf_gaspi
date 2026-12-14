@@ -8,7 +8,8 @@
 
 **Cross-check (1, 2 and 3 images):** as in
 [the gfortran report](gfortran-coindexed-internal-write.md): ifx FAIL
-(wrong result from 2 images), nagfor PASS.
+(wrong result from 2 images), gfortran with OpenCoarrays FAIL (the same),
+nagfor PASS.
 
 `write (s[other], fmt) ...` leaves `s` on image `other` unchanged; the
 written text never reaches that image. The code is valid

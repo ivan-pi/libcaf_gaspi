@@ -11,6 +11,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | PASS | |
 | gfortran 16.2 + libcaf_shmem | FAIL | wrong result, see [gfortran-shmem-co-reduce-complex.md](gfortran-shmem-co-reduce-complex.md) |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | runtime error ("Data type not yet supported for co_reduce") |
 | ifx 2026.1 | FAIL | wrong result |
 | nagfor 7.2 | PASS | |
 

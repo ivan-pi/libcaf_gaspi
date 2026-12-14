@@ -11,7 +11,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | FAIL | wrong result (the write is lost); crash in `prk_stencil_pointer` |
 | gfortran 16.2 + libcaf_shmem | FAIL | wrong result; crash in `prk_stencil_pointer` |
-| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | wrong result (also with 1 image) |
 | ifx 2026.1 | PASS | |
 | nagfor 7.2 | PASS | |
 

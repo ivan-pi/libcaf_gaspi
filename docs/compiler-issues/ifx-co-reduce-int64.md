@@ -13,6 +13,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | PASS | |
 | gfortran 16.2 + libcaf_shmem | PASS | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | wrong result (same low-32-bit sum as ifx) |
 | ifx 2026.1 | FAIL | wrong result |
 | nagfor 7.2 | PASS | |
 
