@@ -1,0 +1,79 @@
+# Compiler issues
+
+Problems in compilers and test suites found while building and testing
+libcaf_gaspi: one file per issue, with the symptom, the affected
+versions, the libcaf_gaspi workaround and the upstream report, if filed.
+Minimal programs are in [`reproducers/`](reproducers/).
+
+ifx and NAG issues were found by cross-checking the tests with those
+compilers; their reproducers are reduced from the failing tests. Where
+libcaf_shmem (GCC's own library) differs from libcaf_gaspi, see
+[`../shmem-differences.md`](../shmem-differences.md).
+
+The reproducers were run on 2026-12-14 with gfortran 16.2 (libcaf_gaspi,
+libcaf_shmem, and OpenCoarrays 2.11.0 on Intel MPI), ifx 2026.1 and nagfor
+7.2; each file has a cross-check table with PASS, FAIL or "not run" per
+compiler and runtime. That OpenCoarrays build has no failed-image support.
+A FAIL comment is one of:
+
+- **compile error:** the compiler rejects valid code with a diagnostic;
+- **ICE:** the compiler crashes (internal compiler error or panic);
+- **runtime error:** the program compiles but stops with an error
+  message from the runtime (unsupported feature or a diagnostic);
+- **crash:** the program dies with a signal (e.g. SIGSEGV);
+- **hang:** the program does not finish within 60 s;
+- **wrong result:** the program runs to the end, but a check fails.
+
+## gfortran 16.2
+
+- [ATOMIC_CAS with expressions as COMPARE and NEW crashes](gfortran-atomic-cas-expressions.md)
+- [Components allocated by assignment are registered as coarrays](gfortran-caf-alloc-type-components.md)
+- [Coindexed access to a scalar `class(t)` coarray dummy goes to the wrong image](gfortran-class-dummy-cobound.md)
+- [CO_BROADCAST of allocatable components passes a descriptor with uninitialised span and offset](gfortran-co-broadcast-alloc-comp-span.md)
+- [CO_BROADCAST does not (re)allocate allocatable components](gfortran-co-broadcast-alloc-comp.md)
+- [Two CO_BROADCAST calls on a type with an allocatable component ICE](gfortran-co-broadcast-ice.md)
+- [Coindexed read from an assumed-shape coarray dummy crashes in the getter](gfortran-coindexed-get-assumed-shape.md)
+- [Coindexed substring as an rvalue does not compile](gfortran-coindexed-substring-rvalue.md)
+- [Let the coarray library use one-sided RMA for simple coindexed accesses](gfortran-direct-rma-proposal.md)
+- [The library gets no descriptor at END TEAM or MOVE_ALLOC](gfortran-end-team-descriptor.md)
+- [MODULE PROCEDURE rejects a dummy procedure whose interface is BIND(C)](gfortran-modproc-bindc-dummy.md)
+- [`NUM_IMAGES (TEAM_NUMBER=n)` is rejected](gfortran-num-images-team-number-keyword.md)
+- [Nested submodule loses BIND(C) of C_FUNPTR read from the parent's .smod](gfortran-smod-c-funptr-bindc.md)
+- [ISO_FORTRAN_ENV has no STAT_UNLOCKED_FAILED_IMAGE](gfortran-stat-unlocked-failed-image.md)
+
+## Intel ifx 2026.1
+
+- [CO_MAX and CO_MIN leave a character argument unchanged](ifx-co-max-character.md)
+- [`FAIL IMAGE` after a logical IF is rejected](ifx-fail-image-logical-if.md)
+- [LOCK of a lock held by a failed image gives the wrong STAT](ifx-lock-failed-holder.md)
+
+## NAG Fortran 7.2
+
+- [CO_SUM of a large local real(real64) array gives wrong sums](nagfor-co-sum-large-array.md)
+- [Compiler panic on a coindexed reference with a vector subscript](nagfor-coindexed-vector-subscript.md)
+- [Collectives with STAT= hang after an image has failed](nagfor-collectives-failed-image-hang.md)
+- [Coindexed read from a failed image gives STAT zero](nagfor-failed-image-coindexed-stat.md)
+- [FORM TEAM and GET_TEAM are not available with one image](nagfor-form-team-single-image.md)
+- [Repeated non-repeatable RANDOM_INIT gives the same seed](nagfor-random-init-repeat.md)
+- [Two zero-size collectives in a row hang](nagfor-zero-size-collectives.md)
+
+## OpenCoarrays 2.11.0 tests
+
+- [`duplicate_syncimages` checks a status for a program error that need not be detected](opencoarrays-duplicate-syncimages.md)
+- [`image_fail_and_stopped_images_test_1` races with normal termination of the other images](opencoarrays-stopped-images-race.md)
+- [`teams_num_images` and `teams_this_image` pass a child team to NUM_IMAGES and THIS_IMAGE](opencoarrays-teams-child-team-query.md)
+
+## Not yet reduced
+
+Seen in GCC 16.2's coarray testsuite, unverified beyond the failing check:
+
+- ifx: wrong results on strided and negative-stride coindexed sections
+  (`get_array`, `send_array`, `sendget_array`); wrong `LCOBOUND` for a
+  `class(t) :: x(:)[4,2:*]` dummy (`poly_run_1`); internal compiler
+  errors on `co_reduce_string.f90` and `codimension.f90`.
+- NAG: panics on `associate_1.f90`, `scalar_alloc_1.f90`,
+  `get_with_fn_parameter.f90` and `coarray_40.f90`; bad generated C for
+  `image_status_2.f08`, `lib_realloc_1.f90`, `pr85510.f90`,
+  `registering_1.f90` and `coarray_allocate_4.f08`.
+- ifx and NAG both reject `LCOBOUND(b%a%i)` in `subobject_1.f90`,
+  although F2023 5.4.7 p6 makes `b%a%i` a coarray.

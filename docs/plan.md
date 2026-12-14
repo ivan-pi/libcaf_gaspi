@@ -121,7 +121,7 @@ Measured with `bench/cafgbs.f90` against the GPI-2 micro-benchmarks
 1. RDMA fast path (direct `gaspi_write`/`gaspi_read` for plain coarray
    data): not possible with the accessor ABI, which never tells the
    library the remote address. Needs a gfortran change; see the draft
-   proposal `docs/upstream-bugs/gfortran-direct-rma-proposal.md`
+   proposal `docs/compiler-issues/gfortran-direct-rma-proposal.md`
    (PR 9). An 8-byte put costs 30 µs on TCP (raw write 15 µs) and
    2.0 µs on libfabric shm (raw 0.4 µs).
 2. Large transfers: fewer copies (PR 9). 512 KB put 72 µs on shm and
