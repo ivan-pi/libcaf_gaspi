@@ -23,6 +23,10 @@ a copy of the GCC Runtime Library Exception along with this program;
 see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 <http://www.gnu.org/licenses/>.  */
 
+/* Vendored unchanged from libgfortran/caf/libcaf.h of GCC 16 for
+   libcaf_gaspi, except that it includes gfc_descriptor.h instead of
+   libgfortran.h (2026).  COPYING3 above is COPYING in this repository.  */
+
 #ifndef LIBCAF_H
 #define LIBCAF_H
 

@@ -129,3 +129,8 @@ version 3 or later, with the GCC Runtime Library Exception, version 3.1
 (see `COPYING` and `COPYING.RUNTIME`), like GCC's own libgfortran. The
 exception lets you link programs against the library without placing
 them under the GPL.
+
+Note that libcaf_gaspi links against GPI-2, which is licensed under the
+GPL version 3 only, without such an exception. A program linked with
+libcaf_gaspi therefore also links GPI-2 and is subject to its license;
+for other terms, contact GPI-2's developers at Fraunhofer ITWM.
