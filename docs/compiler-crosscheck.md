@@ -158,6 +158,7 @@ on one 8-core machine (2026-12-14):
 | [coarray_examples](https://github.com/vmagnin/coarray_examples) 18b8e3f (Buddhabrot, 10^7 samples, `CO_SUM` total checked against the sum of local totals) | 1-4, 8 images | PASS | PASS | PASS | FAIL (NAG bug and 2 app problems) |
 | [coarray_fortran_intel_tutorial](https://github.com/Beliavsky/coarray_fortran_intel_tutorial) b94f9e7 (`mcpi`, 2.4*10^7 trials) | 1-4, 8 images | PASS | PASS | PASS | PASS |
 | [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
+| [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
 | [HASTY](https://github.com/szaghi/HASTY) 582b494 (branch `feature/add-coarray-buckets`; master has no coarray code) | not built | compile error (app) | compile error (app) | compile error (app) | compiler hang |
 
 The libcaf_shmem failures are
@@ -186,6 +187,21 @@ the other images' updates, so it may print a partial product (seen
 with libcaf_gaspi and ifx); with a `SYNC ALL` before the print all
 compilers give n!. The error-handling fragment is incomplete (no `END`,
 tests `stat` instead of `sync_stat`) and was run in corrected form.
+
+CloverLeaf_CAF_buffers needed four application fixes: `-cpp` (the
+`.f90` files use `#ifdef`; without it both branches of each
+`LOCAL_SYNC` block compile); `CO_SUM(value, total, result_image=1)`,
+`CO_MIN(value, minimum)` and `CO_MAX(value, maximum)` written as if the
+second argument were a result variable (it is `RESULT_IMAGE`; for
+`CO_MAX(error, maximum)` this even compiles); the nonstandard
+`CALL FLUSH` (as `FLUSH` statements it flushed a unit after closing it);
+and `IACHAR(l(i:))` with a length-500 argument (NAG stops). gfortran then
+hit [`compiler-issues/gfortran-module-coarray-put-ice.md`](compiler-issues/gfortran-module-coarray-put-ice.md)
+on the halo-exchange puts, worked around with a helper taking the module
+coarray as a dummy. Its built-in `test_problem 1` reference value does
+not match any shipped deck, so results were compared between compilers
+and image counts instead: the kinetic energy agrees to 13 digits
+everywhere.
 
 HASTY's coarray branch passes a coindexed object with pointer
 components as an actual argument (C1537; gfortran rejects it) and
