@@ -94,6 +94,7 @@ caf_test(sync_images)
 caf_test(locks_critical SHMEM_BROKEN_FROM 1)
 caf_test(events)
 caf_test(atomics)
+caf_test(atomic_lanes)
 caf_test(collectives)
 # libcaf_shmem 16.2 breaks F2023 16.9.167 cases (ii) and (iv).
 caf_test(random_init SHMEM_BROKEN_FROM 1)
