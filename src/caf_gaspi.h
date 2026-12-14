@@ -544,9 +544,9 @@ using reply_view = std::function<void (const char *, std::size_t)>;
    overwrite PAYLOAD when RANK is this image.  With VIEW, a reply that
    arrives in one part is passed to it in place and the returned buffer
    is empty; a larger one is returned and not passed.  If the target
-   image has stopped or failed: with STATUS, set it to
-   CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE and return an empty
-   reply; without, terminate with an error.  */
+   image has failed: with STATUS, set it to CAF_STAT_FAILED_IMAGE and
+   return an empty reply; without, terminate with an error.  A stopped
+   image is still served (F2023 5.3.7, NOTE 2).  */
 [[nodiscard]] am_buffer am_call (gaspi_rank_t rank, am_kind kind,
                                  am_buffer &payload, int *status = nullptr,
                                  const char *tail = nullptr,

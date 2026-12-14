@@ -3,12 +3,12 @@
 ! STAT_UNLOCKED_FAILED_IMAGE, and an array read from a failed image with
 ! STAT= gives a zero-size result.
 program failed_holder
-  use iso_fortran_env, only: lock_type, stat_failed_image
+  use iso_fortran_env, only: atomic_int_kind, lock_type, stat_failed_image
   implicit none
   ! Not yet in gfortran 16's ISO_FORTRAN_ENV (libcaf.h value).
   integer, parameter :: stat_unlocked_failed_image = 6002
   type(lock_type) :: lck[*]
-  integer :: taken[*]
+  integer(atomic_int_kind) :: taken[*]
   integer, allocatable :: a(:)[:], y(:)
   integer :: me, n, st, k
   me = this_image()
@@ -28,7 +28,7 @@ program failed_holder
 
   lock (lck[1], stat=st)
   if (st == stat_unlocked_failed_image) then
-    call atomic_add (taken[1], 1)
+    call atomic_add (taken[1], 1_atomic_int_kind)
   else if (st /= 0) then
     error stop 1
   end if

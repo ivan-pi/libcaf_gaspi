@@ -463,13 +463,15 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status,
 {
   if (status != nullptr)
     *status = 0;
-  /* Requests to a stopped or failed image are error conditions (STAT=
-     gets STAT_STOPPED_IMAGE or STAT_FAILED_IMAGE).  */
-  const auto gone = [&] (int st) -> am_buffer {
+  /* Requests to a failed image are error conditions (STAT= gets
+     STAT_FAILED_IMAGE, F2023 9.6).  A stopped image is still served:
+     its data remain available until all images have terminated
+     (F2023 5.3.7, NOTE 2), and its progress thread runs until then
+     (finalize_runtime waits for every image before am_finalize).  */
+  const auto gone = [&] () -> am_buffer {
     if (status == nullptr)
-      fatal ("coindexed access to a %s image",
-             st == CAF_STAT_FAILED_IMAGE ? "failed" : "stopped");
-    *status = st;
+      fatal ("coindexed access to a failed image");
+    *status = CAF_STAT_FAILED_IMAGE;
     return {};
   };
   if (rank == state.rank)
@@ -488,9 +490,8 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status,
   /* A request to the image whose request the progress thread serves is
      a callback (see the protocol above).  */
   const bool callback = serving != nullptr && rank == serving->caller;
-  if (!callback)
-    if (const int st = image_state (rank); st != 0)
-      return gone (st);
+  if (!callback && image_state (rank) == CAF_STAT_FAILED_IMAGE)
+    return gone ();
 
   /* The progress thread has its own area; application threads share
      area 0.  */
@@ -659,7 +660,7 @@ am_call (gaspi_rank_t rank, am_kind kind, am_buffer &payload, int *status,
     }
   catch (const target_failed &)
     {
-      return gone (CAF_STAT_FAILED_IMAGE);
+      return gone ();
     }
 }
 

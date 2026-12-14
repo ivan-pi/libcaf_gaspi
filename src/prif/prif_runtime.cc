@@ -143,8 +143,8 @@ transfer_direct (bool put, gaspi_rank_t rank, gaspi_segment_id_t seg,
                  gaspi_offset_t off, gaspi_segment_id_t lseg,
                  gaspi_offset_t loff, std::size_t size)
 {
-  if (const int s = image_state (rank); s != 0)
-    return s;
+  if (image_state (rank) == CAF_STAT_FAILED_IMAGE)
+    return CAF_STAT_FAILED_IMAGE;
   static const std::size_t max_piece = [] {
     gaspi_size_t m = 0;
     CAF_GASPI_CHECK (gaspi_transfer_size_max (&m));
@@ -276,9 +276,10 @@ prif_gaspi_heap_address (int image, std::uint64_t offset)
 }
 
 /* Copy SIZE bytes between the calling image's BUFFER and address
-   REMOTE on initial-team image IMAGE.  Returns 0, a libcaf STAT value
-   for a stopped or failed image, or -1 for an address outside the
-   segments.  */
+   REMOTE on initial-team image IMAGE.  Returns 0, CAF_STAT_FAILED_IMAGE
+   for a failed image, or -1 for an address outside the segments.  A
+   stopped image's data remain available (F2023 5.3.7, NOTE 2): its
+   segments live until every image has terminated.  */
 extern "C" int
 prif_gaspi_transfer (int put, int image, std::intptr_t remote, void *buffer,
                      std::size_t size)
@@ -406,8 +407,8 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
   if (!translate (target, static_cast<std::uintptr_t> (remote + *lo),
                   static_cast<std::size_t> (*hi - *lo) + elem, &seg, &base))
     return -1;
-  if (const int s = image_state (target); s != 0)
-    return s;
+  if (image_state (target) == CAF_STAT_FAILED_IMAGE)
+    return CAF_STAT_FAILED_IMAGE;
 
   const std::lock_guard<std::mutex> lock (staging_mutex);
 
@@ -563,8 +564,8 @@ prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
   gaspi_offset_t off = 0;
   if (!word (rank, remote, &seg, &off))
     return -1;
-  if (const int s = image_state (rank); s != 0)
-    return s;
+  if (image_state (rank) == CAF_STAT_FAILED_IMAGE)
+    return CAF_STAT_FAILED_IMAGE;
   /* Atomics are image-ordered with earlier puts.  */
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();

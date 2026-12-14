@@ -47,8 +47,10 @@ Living summary of the development plan. Decisions so far:
   `STAT_FAILED_IMAGE`. Normal termination waits on the status table.
   SYNC ALL costs about 15/40/120 µs on 2/4/8 images with the TCP device,
   no more than `gaspi_barrier`. Coindexed
-  access to a stopped or failed image returns `STAT_STOPPED_IMAGE` /
-  `STAT_FAILED_IMAGE` (or terminates without `STAT=`). Collectives
+  access to a failed image returns `STAT_FAILED_IMAGE` (or terminates
+  without `STAT=`). A stopped image keeps serving coindexed accesses
+  until all images have terminated, since its data remain available
+  (F2023 5.3.7, NOTE 2). Collectives
   carry a status word with every message, so a failure found anywhere
   in the tree reaches every survivor, which all return
   `STAT_FAILED_IMAGE`.

@@ -372,7 +372,7 @@ struct get_result
   const char *external = nullptr; /* The reply still in place.  */
   std::size_t data_offset = 0;
   std::size_t size = 0;
-  bool failed = false; /* Target stopped or failed; STAT= is set.  */
+  bool failed = false; /* Target failed; STAT= is set.  */
   bool used = false;   /* Passed to the USE function of remote_get.  */
 
   [[nodiscard]] const char *
@@ -605,8 +605,8 @@ remote_get (gaspi_rank_t rank, caf_token_t token,
                        use != nullptr ? &view : nullptr);
   if (status != 0)
     {
-      report_error (status, "coindexed read from a stopped or failed image",
-                    stat, nullptr, 0);
+      report_error (status, "coindexed read from a failed image", stat,
+                    nullptr, 0);
       res.failed = true;
       return res;
     }
@@ -671,8 +671,8 @@ remote_send (gaspi_rank_t rank, caf_token_t token,
                  stat != nullptr ? &status : nullptr, tail, tail_size);
   if (status != 0)
     {
-      report_error (status, "coindexed write to a stopped or failed image",
-                    stat, nullptr, 0);
+      report_error (status, "coindexed write to a failed image", stat, nullptr,
+                    0);
       return false;
     }
   return true;

@@ -1,6 +1,7 @@
 ! Collectives on complex and character data, and CO_BROADCAST of a
 ! character and a derived type.
 program collectives_more_types
+  use iso_fortran_env, only: real64
   implicit none
   type :: pt
     integer :: id
@@ -11,7 +12,7 @@ program collectives_more_types
   character(len=6) :: s
   type(pt) :: p
   character(len=80) :: names(0)
-  complex(8) :: zs(0)
+  complex(real64) :: zs(0)
   me = this_image()
   n = num_images()
 
