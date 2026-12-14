@@ -12,8 +12,8 @@ libcaf_shmem (GCC's own library) differs from libcaf_gaspi, see
 
 The reproducers were run on 2026-12-14 with gfortran 16.2 (libcaf_gaspi,
 libcaf_shmem, and OpenCoarrays 2.11.0 on Intel MPI), ifx 2026.1 and nagfor
-7.2; each file has the cross-check table. "n/a" means the OpenCoarrays
-build has no failed-image support.
+7.2; each file has a cross-check table with PASS, FAIL or "not run" per
+compiler and runtime. That OpenCoarrays build has no failed-image support.
 
 ## gfortran 16.2
 

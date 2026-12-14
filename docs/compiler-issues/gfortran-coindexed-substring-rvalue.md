@@ -7,9 +7,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| fail (compile error) | fail (compile error) | fail (compile error) | pass | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | FAIL | compile error |
+| gfortran 16.2 + libcaf_shmem | FAIL | compile error |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | compile error |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | PASS | |
 
 A coindexed substring used as an rvalue, such as `name[i](1:5)`, fails with
 "size of variable 'caf_res' is too large". The same substring as an

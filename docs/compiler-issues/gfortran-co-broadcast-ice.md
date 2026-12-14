@@ -7,9 +7,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| fail (ICE) | fail (ICE) | fail (ICE) | pass | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | FAIL | ICE |
+| gfortran 16.2 + libcaf_shmem | FAIL | ICE |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | ICE |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | PASS | |
 
 Two `CO_BROADCAST` calls on a derived type with an allocatable component
 in one scope crash the compiler (internal compiler error in

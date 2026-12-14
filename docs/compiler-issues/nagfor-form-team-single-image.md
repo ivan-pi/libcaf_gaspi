@@ -9,9 +9,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | pass | pass | pass | fail (runtime error) |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | PASS | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | PASS | |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | FAIL | runtime error |
 
 Both reproducers, 1 image.
 

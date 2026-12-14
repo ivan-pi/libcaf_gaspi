@@ -7,9 +7,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | fail (wrong result) | n/a | pass | fail (wrong result) |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | FAIL | wrong result |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | no failed-image support in this build |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | FAIL | wrong result |
 
 A coindexed read with `STAT=` in the image selector from a failed image
 sets STAT to zero. F2023 9.6 p6 requires `STAT_FAILED_IMAGE`.

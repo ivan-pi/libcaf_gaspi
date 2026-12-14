@@ -9,9 +9,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | fail (wrong result) | fail (wrong result) | pass | fail (wrong result) |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | FAIL | wrong result |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | wrong result |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | FAIL | wrong result |
 
 Two calls of `RANDOM_INIT (.false., .false.)` give the same seed. F2023
 16.9.167 case (iv) requires a processor-dependent seed that differs each

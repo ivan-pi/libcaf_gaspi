@@ -7,9 +7,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| fail (crash) | fail (crash) | fail (crash) | pass | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | FAIL | crash |
+| gfortran 16.2 + libcaf_shmem | FAIL | crash |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | crash |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | PASS | |
 
 `call atomic_cas (a[1], old, 100 * n, -me)` crashes at run time with
 every library. With variables as COMPARE and NEW it works. The reproducer

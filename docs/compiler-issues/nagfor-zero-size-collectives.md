@@ -8,9 +8,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | fail (runtime error) | fail (runtime error) | pass | fail (hang) |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | FAIL | runtime error |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | runtime error |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | FAIL | hang |
 
 Two collective calls on zero-size arrays, one after the other, hang.
 
