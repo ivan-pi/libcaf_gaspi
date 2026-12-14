@@ -1,9 +1,11 @@
-# gfortran: coindexed write to a module coarray with a variable subscript ICEs
+# gfortran: coindexed write to a module coarray ICEs or does not link
 
 - **Affects:** gfortran 16.2 and the 16-20260315 snapshot, `-fcoarray=lib` (`-fcoarray=single` is fine)
 - **Found by:** [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers)
   (halo exchange `chunks(chunk)[receiver]%right_rcv_buffer(1:size) = ...`
-  and `totals(parallel%image)[1] = value`), 2026-12-14
+  and `totals(parallel%image)[1] = value`) and
+  [matcha](https://github.com/BerkeleyLab/matcha) (`halo_x(east,:,:)[me-1] = ...`
+  on a submodule coarray), 2026-12-14
 - **Upstream:** not filed yet
 - **Reproducer:** [`reproducers/gfortran-module-coarray-put-ice.f90`](reproducers/gfortran-module-coarray-put-ice.f90)
 
@@ -30,12 +32,16 @@ contains
 end module m
 ```
 
-A coindexed assignment (put) to a coarray declared in a module, from a
-module procedure, with a non-constant subscript. Allocatable and
-explicit-shape coarrays both trigger it, also with an array section
-(`t(i:i)[1] = [v]`) or the subscript through an ASSOCIATE name. A
-constant subscript (`t(1)[1] = v`), a coindexed read (`v = t(i)[1]`), or
-the same put on a coarray of the main program (host association) compile.
+A coindexed assignment (put) to a coarray declared in a module or
+submodule, from a procedure of that module. gfortran references a static
+variable `__caf_send_to_remote_fn_index_N` that holds the accessor's
+index, but never emits it. With a non-constant subscript this is the ICE
+above; with constant subscripts (`t(1)[me-1] = v`, or a section such as
+`halo_x(east,:,:)[me-1] = ...`) the object file compiles, and the link
+fails with `undefined reference to '__caf_send_to_remote_fn_index_0.1'`.
+Allocatable and explicit-shape coarrays both trigger it. A coindexed
+read (`v = t(i)[1]`, the getter's index variable is emitted) and the same
+put on a coarray of the main program (host association) work.
 
 **Workaround:** pass the module coarray to a procedure with a coarray
 dummy and do the put there:
