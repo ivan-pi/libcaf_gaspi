@@ -157,7 +157,7 @@ on one 8-core machine (2026-12-14):
 | [index-map](https://github.com/nncarlson/index-map) 5e46cb9, CAF backend | 6 tests, `assert`, 3 examples (`NZ = 33`, compared with the serial result), 1-5, 8 images | PASS except 3 test bugs | crash or hang from 2 images | same 3 test bugs | same 3 test bugs |
 | [coarray_examples](https://github.com/vmagnin/coarray_examples) 18b8e3f (Buddhabrot, 10^7 samples, `CO_SUM` total checked against the sum of local totals) | 1-4, 8 images | PASS | PASS | PASS | FAIL (NAG bug and 2 app problems) |
 | [coarray_fortran_intel_tutorial](https://github.com/Beliavsky/coarray_fortran_intel_tutorial) b94f9e7 (`mcpi`, 2.4*10^7 trials) | 1-4, 8 images | PASS | PASS | PASS | PASS |
-| [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug), 1 tutorial bug | 1 tutorial bug | 2 FAIL (ifx bug), 1 tutorial bug | 1 tutorial bug |
+| [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
 | [HASTY](https://github.com/szaghi/HASTY) 582b494 (branch `feature/add-coarray-buckets`; master has no coarray code) | not built | compile error (app) | compile error (app) | compile error (app) | compiler hang |
 
 The libcaf_shmem failures are
