@@ -54,7 +54,7 @@ A FAIL comment is one of:
 
 ## NAG Fortran 7.2
 
-- [CO_SUM of a large local real(real64) array gives wrong sums](nagfor-co-sum-large-array.md)
+- [Main-program arrays larger than 64 KiB are shared by all images](nagfor-main-program-array-shared.md)
 - [Compiler panic on a coindexed reference with a vector subscript](nagfor-coindexed-vector-subscript.md)
 - [Collectives with STAT= hang after an image has failed](nagfor-collectives-failed-image-hang.md)
 - [Coindexed read from a failed image gives STAT zero](nagfor-failed-image-coindexed-stat.md)

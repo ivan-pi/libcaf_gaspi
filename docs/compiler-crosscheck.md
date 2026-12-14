@@ -146,7 +146,8 @@ Besides the stopped-image regression above:
 
 ## Applications
 
-Three coarray applications by Neil N. Carlson were built with gfortran
+Four coarray applications (three by Neil N. Carlson, one by Vincent
+Magnin) were built with gfortran
 16.2 (libcaf_gaspi and libcaf_shmem), ifx 2026.1 and nagfor 7.2 and run
 on one 8-core machine (2026-12-14):
 
@@ -155,6 +156,7 @@ on one 8-core machine (2026-12-14):
 | [coarray-collectives](https://github.com/nncarlson/coarray-collectives) c2d40a5 | `co_sum_scan` test, 1-5, 7, 8 images | PASS | PASS | PASS | PASS |
 | [coarray-halo-exchange](https://github.com/nncarlson/coarray-halo-exchange) 5343c4a | methods 1, 1a, 1b, 2, 3, 4 on `debug` and B0/B1 data, 1, 2, 4, 8 images | PASS | crash from 2 images | PASS | PASS |
 | [index-map](https://github.com/nncarlson/index-map) 5e46cb9, CAF backend | 6 tests, `assert`, 3 examples (`NZ = 33`, compared with the serial result), 1-5, 8 images | PASS except 3 test bugs | crash or hang from 2 images | same 3 test bugs | same 3 test bugs |
+| [coarray_examples](https://github.com/vmagnin/coarray_examples) 18b8e3f (Buddhabrot, 10^7 samples, `CO_SUM` total checked against the sum of local totals) | 1-4, 8 images | PASS | PASS | PASS | FAIL (NAG bug and 2 app problems) |
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
@@ -164,6 +166,14 @@ test bugs (an owned off-process index in `localize` on 1 image; int8
 overflow in the rank-4 `collate` and `distribute` cases from 7 images)
 fail identically with all three compilers; an upstream issue is drafted
 but not filed.
+
+With NAG the Buddhabrot program (1) stops on floating overflow, because
+it iterates diverging sequences 200 times and NAG traps overflow by
+default (`-ieee=full` avoids it), (2) cannot write its 3 MB PPM row as
+one formatted record ("Buffer overflow on output"; the record length
+limit is processor dependent, so the program should use stream access),
+and (3) from 2 images sums the wrong pixel array:
+[`compiler-issues/nagfor-main-program-array-shared.md`](compiler-issues/nagfor-main-program-array-shared.md).
 
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`
