@@ -14,6 +14,15 @@ The reproducers were run on 2026-12-14 with gfortran 16.2 (libcaf_gaspi,
 libcaf_shmem, and OpenCoarrays 2.11.0 on Intel MPI), ifx 2026.1 and nagfor
 7.2; each file has a cross-check table with PASS, FAIL or "not run" per
 compiler and runtime. That OpenCoarrays build has no failed-image support.
+A FAIL comment is one of:
+
+- **compile error:** the compiler rejects valid code with a diagnostic;
+- **ICE:** the compiler crashes (internal compiler error or panic);
+- **runtime error:** the program compiles but stops with an error
+  message from the runtime (unsupported feature or a diagnostic);
+- **crash:** the program dies with a signal (e.g. SIGSEGV);
+- **hang:** the program does not finish within 60 s;
+- **wrong result:** the program runs to the end, but a check fails.
 
 ## gfortran 16.2
 
