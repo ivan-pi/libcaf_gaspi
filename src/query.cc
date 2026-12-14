@@ -50,8 +50,8 @@ caf_gaspi_query_heap (caf_gaspi_heap_info *info)
 {
   if (info == nullptr || !running ())
     return 1;
-  const auto [size, in_use, high_water] = heap_stats ();
-  *info = { .size = size, .in_use = in_use, .high_water = high_water };
+  const auto [size, in_use, peak] = heap_stats ();
+  *info = { .size = size, .in_use = in_use, .peak = peak };
   return 0;
 }
 

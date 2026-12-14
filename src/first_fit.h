@@ -48,7 +48,7 @@ public:
     free_.clear ();
     used_.clear ();
     in_use_ = 0;
-    high_water_ = 0;
+    peak_ = 0;
     if (size > 0)
       free_.emplace (0, size);
   }
@@ -68,7 +68,7 @@ public:
           free_.emplace (off + bytes, avail - bytes);
         used_.emplace (off, bytes);
         in_use_ += bytes;
-        high_water_ = std::max (high_water_, in_use_);
+        peak_ = std::max (peak_, in_use_);
         return off;
       }
     return std::nullopt;
@@ -118,16 +118,16 @@ public:
   }
 
   [[nodiscard]] std::size_t
-  high_water () const
+  peak () const
   {
-    return high_water_;
+    return peak_;
   }
 
 private:
   std::map<std::size_t, std::size_t> free_; /* Offset -> size.  */
   std::map<std::size_t, std::size_t> used_; /* Offset -> size.  */
   std::size_t in_use_ = 0;
-  std::size_t high_water_ = 0;
+  std::size_t peak_ = 0;
 };
 
 } // namespace caf_gaspi

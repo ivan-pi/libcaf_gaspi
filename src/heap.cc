@@ -165,7 +165,7 @@ heap_stats ()
 {
   return { .size = heap_size,
            .in_use = blocks.in_use (),
-           .high_water = blocks.high_water () };
+           .peak = blocks.peak () };
 }
 
 [[nodiscard]] bool

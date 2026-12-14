@@ -43,12 +43,12 @@ extern "C"
 
   /* The symmetric heap of this image, in bytes.  IN_USE counts the
      blocks allocated to coarrays (rounded up to the heap's alignment);
-     HIGH_WATER is the largest IN_USE since start-up.  */
+     PEAK is the largest IN_USE since start-up.  */
   struct caf_gaspi_heap_info
   {
     uint64_t size;
     uint64_t in_use;
-    uint64_t high_water;
+    uint64_t peak;
   };
 
   /* GASPI/GPI-2 on this image.  */
