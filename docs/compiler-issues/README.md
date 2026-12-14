@@ -22,7 +22,9 @@ A FAIL comment is one of:
   message from the runtime (unsupported feature or a diagnostic);
 - **crash:** the program dies with a signal (e.g. SIGSEGV);
 - **hang:** the program does not finish within 60 s;
-- **wrong result:** the program runs to the end, but a check fails.
+- **wrong result:** the program runs to the end, but a check fails;
+- **no diagnostic:** the compiler accepts an invalid program (where
+  the reproducer is invalid, PASS means the compiler rejects it).
 
 ## gfortran 16.2
 
@@ -38,17 +40,20 @@ A FAIL comment is one of:
 - [Let the coarray library use one-sided RMA for simple coindexed accesses](gfortran-direct-rma-proposal.md)
 - [The library gets no descriptor at END TEAM or MOVE_ALLOC](gfortran-end-team-descriptor.md)
 - [A coindexed write to a module coarray ICEs or does not link](gfortran-module-coarray-put-ice.md)
+- [An allocatable component of a nested component of a coarray is never registered](gfortran-nested-alloc-component.md)
 - [MODULE PROCEDURE rejects a dummy procedure whose interface is BIND(C)](gfortran-modproc-bindc-dummy.md)
 - [The TEAM= and TEAM_NUMBER= keywords of NUM_IMAGES and IMAGE_INDEX are rejected](gfortran-num-images-team-number-keyword.md)
 - [A coindexed write through the second pointer component of a coarray is lost or crashes](gfortran-pointer-component-put.md)
 - [Nested submodule loses BIND(C) of C_FUNPTR read from the parent's .smod](gfortran-smod-c-funptr-bindc.md)
 - [libcaf_shmem: CO_REDUCE with a COMPLEX operation gives a wrong result](gfortran-shmem-co-reduce-complex.md)
+- [libcaf_shmem, OpenCoarrays: an image that reached END PROGRAM does not count as stopped](gfortran-shmem-end-program-stopped-image.md)
 - [libcaf_shmem: coindexed access through a pointer component crashes](gfortran-shmem-pointer-component.md)
 - [ISO_FORTRAN_ENV has no STAT_UNLOCKED_FAILED_IMAGE](gfortran-stat-unlocked-failed-image.md)
 
 ## Intel ifx 2026.1
 
 - [CO_MAX and CO_MIN leave a character argument unchanged](ifx-co-max-character.md)
+- [A coindexed component is accepted as a pointer target](ifx-coindexed-data-target.md)
 - [An internal WRITE to a coindexed variable is lost](ifx-coindexed-internal-write.md)
 - [CO_REDUCE with a COMPLEX operation gives a wrong result](ifx-co-reduce-complex.md)
 - [CO_REDUCE on INTEGER(INT64) combines only the low 32 bits](ifx-co-reduce-int64.md)
@@ -60,10 +65,13 @@ A FAIL comment is one of:
 - [Main-program arrays larger than 64 KiB are shared by all images](nagfor-main-program-array-shared.md)
 - [The compiler hangs on SELECT TYPE of an ASSOCIATE name defined in a pure procedure](nagfor-pure-associate-select-type-hang.md)
 - [Compiler panic on a coindexed reference with a vector subscript](nagfor-coindexed-vector-subscript.md)
+- [Compiler panic on a coindexed section of a coarray component](nagfor-coarray-component-section.md)
+- [Intermittent crash with a coarray component on one image](nagfor-coarray-component-crash.md)
 - [Collectives with STAT= hang after an image has failed](nagfor-collectives-failed-image-hang.md)
 - [Coindexed read from a failed image gives STAT zero](nagfor-failed-image-coindexed-stat.md)
 - [FORM TEAM and GET_TEAM are not available with one image](nagfor-form-team-single-image.md)
 - [Repeated non-repeatable RANDOM_INIT gives the same seed](nagfor-random-init-repeat.md)
+- [Assigning an integer to a real coarray of rank 2 or more sets only the first column](nagfor-real-coarray-integer-assign.md)
 - [Two zero-size collectives in a row hang](nagfor-zero-size-collectives.md)
 
 ## OpenCoarrays 2.11.0 tests
