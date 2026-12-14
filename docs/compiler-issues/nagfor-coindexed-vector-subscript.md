@@ -7,9 +7,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | pass | pass | pass | fail (ICE) |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | PASS | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | PASS | |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | FAIL | ICE |
 
 A coindexed reference with a vector subscript, such as `a(idx)[img]`,
 stops the compiler with "Panic: evcoindexed with bad N_COINDEXED parent".

@@ -8,9 +8,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | fail (runtime error) | fail (runtime error) | fail (wrong result) | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | FAIL | runtime error |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | runtime error |
+| ifx 2026.1 | FAIL | wrong result |
+| nagfor 7.2 | PASS | |
 
 `CO_MAX` and `CO_MIN` on a character variable return without changing
 it. F2023 16.9.53 and 16.9.54 allow character arguments.

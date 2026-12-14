@@ -8,9 +8,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | fail (hang) | n/a | fail (compile error) | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | FAIL | hang |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | no failed-image support in this build |
+| ifx 2026.1 | FAIL | compile error |
+| nagfor 7.2 | PASS | |
 
 `if (cond) fail image` gives error #6343. FAIL IMAGE is an action
 statement (F2023 R515), so it may follow a logical IF.

@@ -5,9 +5,13 @@ Reproducer: [`reproducers/gfortran-coindexed-get-assumed-shape.f90`](reproducers
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| fail (crash) | fail (crash) | fail (crash) | pass | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | FAIL | crash |
+| gfortran 16.2 + libcaf_shmem | FAIL | crash |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | crash |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | PASS | |
 
 We found this while running the EPCC cafbench micro-benchmarks. Their
 `cafget` routines read `source(i:j)[image]`, where `source` is a dummy

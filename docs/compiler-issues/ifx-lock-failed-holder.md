@@ -7,9 +7,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | fail (hang) | n/a | fail (wrong result) | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | FAIL | hang |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | no failed-image support in this build |
+| ifx 2026.1 | FAIL | wrong result |
+| nagfor 7.2 | PASS | |
 
 The gfortran columns use 6002 in place of `STAT_UNLOCKED_FAILED_IMAGE`; see
 [gfortran-stat-unlocked-failed-image.md](gfortran-stat-unlocked-failed-image.md).

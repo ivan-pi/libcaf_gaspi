@@ -8,9 +8,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| pass | fail (hang) | n/a | fail (hang) | fail (hang) |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | PASS | |
+| gfortran 16.2 + libcaf_shmem | FAIL | hang |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | no failed-image support in this build |
+| ifx 2026.1 | FAIL | hang |
+| nagfor 7.2 | FAIL | hang |
 
 When an image of the team has failed, `CO_SUM (x, stat=st)` hangs.
 F2023 16.6 requires the collective to complete with `STAT_FAILED_IMAGE`.

@@ -7,9 +7,13 @@
 
 **Cross-check:**
 
-| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
-|---|---|---|---|---|
-| fail (wrong result) | fail (wrong result) | fail (wrong result) | pass | pass |
+| Compiler + runtime | Result | Comment |
+|---|---|---|
+| gfortran 16.2 + libcaf_gaspi | FAIL | wrong result |
+| gfortran 16.2 + libcaf_shmem | FAIL | wrong result |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | FAIL | wrong result |
+| ifx 2026.1 | PASS | |
+| nagfor 7.2 | PASS | |
 
 For a scalar dummy `class(t) :: x[*]`, `x[n]` uses a wrong image index:
 usually uninitialised garbage, sometimes `n + 1`. libcaf_gaspi reports an
