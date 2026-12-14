@@ -11,14 +11,20 @@ It implements the coarray ABI of GCC 16 and later
 (`libgfortran/caf/libcaf.h`, vendored in `include/`). Older GCC
 versions use a different ABI and are not supported.
 
+A second library, `libprif_gaspi`, implements the
+[Parallel Runtime Interface for Fortran](https://doi.org/10.25344/S4Z88F)
+(PRIF 0.8) on the same runtime, for compilers that lower coarrays to
+PRIF: LLVM flang (`-fcoarray`) and LFortran (`--coarray=true`). See
+[PRIF](#prif) below.
+
 **Status:** feature-complete for what gfortran 16 can generate: all 45
 entry points are implemented (milestones M0–M7), including teams and
 failed/stopped images. The unit tests, 79 of 82 GCC coarray tests and
 94 of 99 OpenCoarrays tests pass. Known gaps are on the gfortran side:
 whole-object coindexed copies of derived types with allocatable
-components, and `CO_BROADCAST` into unallocated components. Next is
-the performance of inter-node communication (M8); see the
-[project plan](docs/plan.md).
+components, and `CO_BROADCAST` into unallocated components. All PRIF
+0.8 procedures are implemented too. Next is the performance of
+inter-node communication (M8); see the [project plan](docs/plan.md).
 
 ## Requirements
 
@@ -66,6 +72,37 @@ Environment variables (kept to a minimum on purpose):
 | `CAF_GASPI_DEBUG` | `1`: report the set-up of every image on stderr |
 
 GPI-2's own variables (e.g. `GASPI_TRACE`) work as usual.
+
+## PRIF
+
+`libprif_gaspi` is built for one Fortran compiler at a time, because
+the `prif` module (`.mod` file and procedure names) is
+compiler-specific:
+
+```bash
+source scripts/env.sh
+# gfortran (PRIF tests that call prif_* directly), alongside libcaf_gaspi:
+cmake -S . -B build -DGPI2_ROOT=$GPI2_ROOT -DCAF_GASPI_PRIF=ON
+# flang or LFortran: PRIF only, with the matching C compiler
+CC=clang FC=flang cmake -S . -B build-flang -DGPI2_ROOT=$GPI2_ROOT \
+  -DCAF_GASPI_GFORTRAN_ABI=OFF -DCAF_GASPI_PRIF=ON
+```
+
+Compile a program against `build/src/prif/mod`, link `-lprif_gaspi` and
+run it with `cafrun`, e.g. for LFortran:
+
+```bash
+lfortran --coarray=true --separate-compilation -I build-lf/src/prif/mod \
+  prog.f90 -L build-lf/lib -lprif_gaspi -o prog
+cafrun -n 4 ./prog
+```
+
+All PRIF 0.8 procedures are implemented. Coindexed accesses are
+one-sided `gaspi_read` / `gaspi_write`; `prif_allocate` memory comes
+from a second, non-symmetric heap (a quarter of `CAF_GASPI_HEAP_SIZE`).
+Caffeine's PRIF test suite (`-DCAF_PRIF_CAFFEINE_TESTS=ON`, fetched at
+a pinned commit) passes except its `prif_stop` tests, which need fpm.
+Design and status: [docs/prif.md](docs/prif.md).
 
 ## Development
 

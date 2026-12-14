@@ -36,8 +36,10 @@ extern "C"
 {
   /* Provided by libgfortran: prints the IEEE exception summary.  */
   void _gfortran_report_exception (void) __attribute__ ((weak));
-  /* Provided by libgfortran: FLUSH; a null unit flushes all units.  */
-  void _gfortran_flush_i4 (int32_t *unit);
+  /* Provided by libgfortran: FLUSH; a null unit flushes all units.
+     Weak: libprif_gaspi's programs need not use libgfortran, and its
+     prif procedures flush their compiler's units themselves.  */
+  void _gfortran_flush_i4 (int32_t *unit) __attribute__ ((weak));
 }
 
 namespace caf_gaspi
@@ -112,7 +114,8 @@ report_exception ()
 [[noreturn]] void
 exit_after_failure (int code)
 {
-  _gfortran_flush_i4 (nullptr);
+  if (_gfortran_flush_i4 != nullptr)
+    _gfortran_flush_i4 (nullptr);
   std::fflush (nullptr);
   remove_standalone_mfile ();
   _exit (code);
