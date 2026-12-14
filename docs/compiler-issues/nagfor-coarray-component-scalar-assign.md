@@ -11,7 +11,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | PASS | |
 | gfortran 16.2 + libcaf_shmem | PASS | |
-| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | PASS | |
 | ifx 2026.1 | PASS | |
 | nagfor 7.2 | FAIL | compile error (in the generated C) |
 

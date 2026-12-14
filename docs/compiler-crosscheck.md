@@ -253,6 +253,19 @@ calls). The solidification and cleavage runs use random numbers,
 so they were checked by their own consistency checks and by the final
 state (a single nucleus leaves every cell in grain 1).
 
+All applications above were also run with gfortran 16.2 + OpenCoarrays
+2.11.0 (`libcaf_mpi` on Intel MPI 2021.11, shared-memory transport), on 1
+to 4 images (coarray-collectives up to 8), with the application fixes
+applied. Everything passes, and where the results are deterministic they
+are bit-identical to libcaf_gaspi: halo-exchange, index-map (including
+the pointer-component exchanges that crash libcaf_shmem), CloverLeaf,
+matcha, cofortran, MHD-3dmlw, the 41 CASUP tests, the Buddhabrot and
+`mcpi`. The only failures are the two tutorial programs hit by the
+gfortran internal-WRITE bug
+([`compiler-issues/gfortran-coindexed-internal-write.md`](compiler-issues/gfortran-coindexed-internal-write.md)).
+No new OpenCoarrays bug turned up. Under `ulimit -v 2G` Intel MPI cannot
+start, so those runs went without the limit.
+
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`
 named the GPI-2 library directory; fixed by

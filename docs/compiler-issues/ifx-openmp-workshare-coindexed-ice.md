@@ -11,7 +11,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | PASS | `-fopenmp` |
 | gfortran 16.2 + libcaf_shmem | PASS | `-fopenmp` |
-| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | PASS | `-fopenmp` |
 | ifx 2026.1 | FAIL | ICE (error #5623, internal abort) |
 | nagfor 7.2 | not run | NAG rejects `-openmp` together with `-coarray` |
 

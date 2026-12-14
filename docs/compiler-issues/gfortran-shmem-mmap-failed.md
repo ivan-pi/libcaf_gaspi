@@ -11,7 +11,7 @@
 |---|---|---|
 | gfortran 16.2 + libcaf_gaspi | PASS | |
 | gfortran 16.2 + libcaf_shmem | FAIL | crash (SIGSEGV) |
-| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | |
+| gfortran 16.2 + OpenCoarrays 2.11.0 | not run | Intel MPI itself cannot start under this limit (it cannot allocate its shared-memory segment) |
 | ifx 2026.1 | FAIL | hang (Intel MPI under the address-space limit) |
 | nagfor 7.2 | not run | |
 
