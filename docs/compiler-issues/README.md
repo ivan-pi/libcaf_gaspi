@@ -37,7 +37,7 @@ A FAIL comment is one of:
 - [An internal WRITE to a coindexed variable is lost](gfortran-coindexed-internal-write.md)
 - [Let the coarray library use one-sided RMA for simple coindexed accesses](gfortran-direct-rma-proposal.md)
 - [The library gets no descriptor at END TEAM or MOVE_ALLOC](gfortran-end-team-descriptor.md)
-- [A coindexed write to a module coarray with a variable subscript ICEs](gfortran-module-coarray-put-ice.md)
+- [A coindexed write to a module coarray ICEs or does not link](gfortran-module-coarray-put-ice.md)
 - [MODULE PROCEDURE rejects a dummy procedure whose interface is BIND(C)](gfortran-modproc-bindc-dummy.md)
 - [The TEAM= and TEAM_NUMBER= keywords of NUM_IMAGES and IMAGE_INDEX are rejected](gfortran-num-images-team-number-keyword.md)
 - [A coindexed write through the second pointer component of a coarray is lost or crashes](gfortran-pointer-component-put.md)

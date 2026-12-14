@@ -159,6 +159,7 @@ on one 8-core machine (2026-12-14):
 | [coarray_fortran_intel_tutorial](https://github.com/Beliavsky/coarray_fortran_intel_tutorial) b94f9e7 (`mcpi`, 2.4*10^7 trials) | 1-4, 8 images | PASS | PASS | PASS | PASS |
 | [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
 | [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
+| [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
 | [HASTY](https://github.com/szaghi/HASTY) 582b494 (branch `feature/add-coarray-buckets`; master has no coarray code) | not built | compile error (app) | compile error (app) | compile error (app) | compiler hang |
 
 The libcaf_shmem failures are
@@ -202,6 +203,18 @@ coarray as a dummy. Its built-in `test_problem 1` reference value does
 not match any shipped deck, so results were compared between compilers
 and image counts instead: the kinetic energy agrees to 13 digits
 everywhere.
+
+matcha needed the same gfortran workaround (its halo puts go to a
+submodule coarray and fail to link), a fix to its Julienne 2.4.0
+dependency (`CO_BROADCAST` of a deferred-length character that is
+unallocated on all images but 1; 16.9.54 requires A to have the same
+type parameters on every image, and libcaf_gaspi stops with a
+diagnostic), a `SYNC ALL` in the `heat-equation` example (an image
+overwrote its neighbour's halo while the neighbour could still be reading
+it, so results depended on timing and differed between runtimes; with the
+fix gfortran with both libraries, ifx and NAG agree), and for NAG an
+`impure` on an elemental function that passes an `INTENT(IN)` dummy to
+`C_LOC` (C1599).
 
 HASTY's coarray branch passes a coindexed object with pointer
 components as an actual argument (C1537; gfortran rejects it) and
