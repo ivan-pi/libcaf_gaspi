@@ -19,4 +19,6 @@ program large_transfer
   if (any(a /= -[(real(i, 8) + me, i = 1, n)])) error stop 2
   b(1:n/2) = a(1:n:2)[right]
   if (any(b(1:n/2) /= -[(real(i, 8) + right, i = 1, n, 2)])) error stop 3
+  ! RIGHT may not stop before this image has read from it.
+  sync all
 end program large_transfer
