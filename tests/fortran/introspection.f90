@@ -28,6 +28,9 @@ program introspection
   net = caf_network()
   if (all(net /= [character(10) :: 'TCP', 'InfiniBand', 'RoCE', &
                                    'libfabric'])) error stop 4
+  if (caf_gaspi_specification /= '17.1') error stop 12
+  if (caf_substrate() /= 'GASPI 17.1 via GPI-2 ' // v // ' (' // net // ')') &
+    error stop 13
   lim = caf_limits()
   ! libcaf_gaspi creates five segments and uses two queues.
   if (lim%segments_in_use < 5) error stop 5
