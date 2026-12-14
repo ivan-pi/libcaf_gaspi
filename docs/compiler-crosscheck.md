@@ -146,7 +146,7 @@ Besides the stopped-image regression above:
 
 ## Applications
 
-Three coarray applications by Neil N. Carlson were built with gfortran
+Coarray applications and tutorial programs were built with gfortran
 16.2 (libcaf_gaspi and libcaf_shmem), ifx 2026.1 and nagfor 7.2 and run
 on one 8-core machine (2026-12-14):
 
@@ -155,6 +155,11 @@ on one 8-core machine (2026-12-14):
 | [coarray-collectives](https://github.com/nncarlson/coarray-collectives) c2d40a5 | `co_sum_scan` test, 1-5, 7, 8 images | PASS | PASS | PASS | PASS |
 | [coarray-halo-exchange](https://github.com/nncarlson/coarray-halo-exchange) 5343c4a | methods 1, 1a, 1b, 2, 3, 4 on `debug` and B0/B1 data, 1, 2, 4, 8 images | PASS | crash from 2 images | PASS | PASS |
 | [index-map](https://github.com/nncarlson/index-map) 5e46cb9, CAF backend | 6 tests, `assert`, 3 examples (`NZ = 33`, compared with the serial result), 1-5, 8 images | PASS except 3 test bugs | crash or hang from 2 images | same 3 test bugs | same 3 test bugs |
+| [coarray_examples](https://github.com/vmagnin/coarray_examples) 18b8e3f (Buddhabrot, 10^7 samples, `CO_SUM` total checked against the sum of local totals) | 1-4, 8 images | PASS | PASS | PASS | FAIL (NAG bug and 2 app problems) |
+| [coarray_fortran_intel_tutorial](https://github.com/Beliavsky/coarray_fortran_intel_tutorial) b94f9e7 (`mcpi`, 2.4*10^7 trials) | 1-4, 8 images | PASS | PASS | PASS | PASS |
+| [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
+| [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
+| [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
@@ -164,6 +169,51 @@ test bugs (an owned off-process index in `localize` on 1 image; int8
 overflow in the rank-4 `collate` and `distribute` cases from 7 images)
 fail identically with all three compilers; an upstream issue is drafted
 but not filed.
+
+With NAG the Buddhabrot program (1) stops on floating overflow, because
+it iterates diverging sequences 200 times and NAG traps overflow by
+default (`-ieee=full` avoids it), (2) cannot write its 3 MB PPM row as
+one formatted record ("Buffer overflow on output"; the record length
+limit is processor dependent, so the program should use stream access),
+and (3) from 2 images sums the wrong pixel array:
+[`compiler-issues/nagfor-main-program-array-shared.md`](compiler-issues/nagfor-main-program-array-shared.md).
+
+In the coarray tutorial, the two greeting programs do an internal WRITE
+to a coindexed variable (`write (unit=greetings[you], ...)`); gfortran
+and ifx lose the write
+([`compiler-issues/gfortran-coindexed-internal-write.md`](compiler-issues/gfortran-coindexed-internal-write.md)).
+The LOCK example prints `i[1]` on image 1 without synchronizing after
+the other images' updates, so it may print a partial product (seen
+with libcaf_gaspi and ifx); with a `SYNC ALL` before the print all
+compilers give n!. The error-handling fragment is incomplete (no `END`,
+tests `stat` instead of `sync_stat`) and was run in corrected form.
+
+CloverLeaf_CAF_buffers needed four application fixes: `-cpp` (the
+`.f90` files use `#ifdef`; without it both branches of each
+`LOCAL_SYNC` block compile); `CO_SUM(value, total, result_image=1)`,
+`CO_MIN(value, minimum)` and `CO_MAX(value, maximum)` written as if the
+second argument were a result variable (it is `RESULT_IMAGE`; for
+`CO_MAX(error, maximum)` this even compiles); the nonstandard
+`CALL FLUSH` (as `FLUSH` statements it flushed a unit after closing it);
+and `IACHAR(l(i:))` with a length-500 argument (NAG stops). gfortran then
+hit [`compiler-issues/gfortran-module-coarray-put-ice.md`](compiler-issues/gfortran-module-coarray-put-ice.md)
+on the halo-exchange puts, worked around with a helper taking the module
+coarray as a dummy. Its built-in `test_problem 1` reference value does
+not match any shipped deck, so results were compared between compilers
+and image counts instead: the kinetic energy agrees to 13 digits
+everywhere.
+
+matcha needed the same gfortran workaround (its halo puts go to a
+submodule coarray and fail to link), a fix to its Julienne 2.4.0
+dependency (`CO_BROADCAST` of a deferred-length character that is
+unallocated on all images but 1; 16.9.54 requires A to have the same
+type parameters on every image, and libcaf_gaspi stops with a
+diagnostic), a `SYNC ALL` in the `heat-equation` example (an image
+overwrote its neighbour's halo while the neighbour could still be reading
+it, so results depended on timing and differed between runtimes; with the
+fix gfortran with both libraries, ifx and NAG agree), and for NAG an
+`impure` on an elemental function that passes an `INTENT(IN)` dummy to
+`C_LOC` (C1599).
 
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`

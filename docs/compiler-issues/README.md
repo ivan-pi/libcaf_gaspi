@@ -34,8 +34,10 @@ A FAIL comment is one of:
 - [Two CO_BROADCAST calls on a type with an allocatable component ICE](gfortran-co-broadcast-ice.md)
 - [Coindexed read from an assumed-shape coarray dummy crashes in the getter](gfortran-coindexed-get-assumed-shape.md)
 - [Coindexed substring as an rvalue does not compile](gfortran-coindexed-substring-rvalue.md)
+- [An internal WRITE to a coindexed variable is lost](gfortran-coindexed-internal-write.md)
 - [Let the coarray library use one-sided RMA for simple coindexed accesses](gfortran-direct-rma-proposal.md)
 - [The library gets no descriptor at END TEAM or MOVE_ALLOC](gfortran-end-team-descriptor.md)
+- [A coindexed write to a module coarray ICEs or does not link](gfortran-module-coarray-put-ice.md)
 - [MODULE PROCEDURE rejects a dummy procedure whose interface is BIND(C)](gfortran-modproc-bindc-dummy.md)
 - [The TEAM= and TEAM_NUMBER= keywords of NUM_IMAGES and IMAGE_INDEX are rejected](gfortran-num-images-team-number-keyword.md)
 - [A coindexed write through the second pointer component of a coarray is lost or crashes](gfortran-pointer-component-put.md)
@@ -47,6 +49,7 @@ A FAIL comment is one of:
 ## Intel ifx 2026.1
 
 - [CO_MAX and CO_MIN leave a character argument unchanged](ifx-co-max-character.md)
+- [An internal WRITE to a coindexed variable is lost](ifx-coindexed-internal-write.md)
 - [CO_REDUCE with a COMPLEX operation gives a wrong result](ifx-co-reduce-complex.md)
 - [CO_REDUCE on INTEGER(INT64) combines only the low 32 bits](ifx-co-reduce-int64.md)
 - [`FAIL IMAGE` after a logical IF is rejected](ifx-fail-image-logical-if.md)
@@ -54,7 +57,8 @@ A FAIL comment is one of:
 
 ## NAG Fortran 7.2
 
-- [CO_SUM of a large local real(real64) array gives wrong sums](nagfor-co-sum-large-array.md)
+- [Main-program arrays larger than 64 KiB are shared by all images](nagfor-main-program-array-shared.md)
+- [The compiler hangs on SELECT TYPE of an ASSOCIATE name defined in a pure procedure](nagfor-pure-associate-select-type-hang.md)
 - [Compiler panic on a coindexed reference with a vector subscript](nagfor-coindexed-vector-subscript.md)
 - [Collectives with STAT= hang after an image has failed](nagfor-collectives-failed-image-hang.md)
 - [Coindexed read from a failed image gives STAT zero](nagfor-failed-image-coindexed-stat.md)
