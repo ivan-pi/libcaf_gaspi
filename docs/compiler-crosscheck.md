@@ -160,6 +160,14 @@ on one 8-core machine (2026-12-14):
 | [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
 | [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
 | [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
+| University of Bristol coarray course 1.8 (BSD-3-Clause; the 18 solution and complete example programs, Laplace and edge solvers compared bit for bit with the serial result, 200 iterations, pi series to 2^24) | 1, 2, 4 images | PASS | `8term` hangs from 2 images ([report](compiler-issues/gfortran-shmem-stop-end-program-hang.md)) | PASS | PASS |
+
+The Bristol course solution for CO_REDUCE uses the pre-standard keyword
+`operator=`; with the Fortran 2018 name `operation=` it passes
+everywhere. The course programs also pass with gfortran + OpenCoarrays
+2.11.0. Running them showed that ifx exits with status 0 after a
+run-time error in a coarray program
+([report](compiler-issues/ifx-runtime-error-exit-status.md)).
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
