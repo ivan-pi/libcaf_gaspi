@@ -162,7 +162,7 @@ on one 8-core machine (2026-12-14):
 | [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
 | [cofortran](https://github.com/takuya4880/cofortran) 34421cd (2-D MHD, 120x80 cells to t = 5; final fields compared on the global grid) | 1x1, 2x1, 2x2 images | PASS after a race fix (bit-identical across decompositions and to libcaf_shmem) | PASS (same) | PASS (agrees to 3e-12) with OpenMP off (ifx ICE) | PASS (agrees to 3e-12) |
 | [MHD-3dmlw](https://github.com/takuya4880/MHD-3dmlw) c31fdb8 (3-D MHD, 48x12x48 cells to t = 1) | 1x1x1, 2x1x1, 1x2x1, 1x1x2 images | PASS (bit-identical across decompositions and to libcaf_shmem) | PASS (same) | PASS (agrees to 7e-12) | does not compile (NAG bug) |
-| CASUP 5 (Cellular Automata library for SUPercomputers; library without its MPI, HDF5 and NetCDF modules; 3-D tests `testAAF`, `testAAI` (solidification), `testAAN` (grain volumes), `testAAW`, `testAAX` (cleavage), 10^3 to 50^3 cells per image) | 1, 2, 4 images | PASS after gfortran ICE workarounds | PASS | PASS | PASS after app fixes |
+| CASUP 5 (Cellular Automata library for SUPercomputers; library without its MPI, HDF5 and NetCDF modules; 41 of its tests that need none of them, boxes cut to at most 64^3 cells per image) | 1, 2, 4 images | PASS after gfortran ICE workarounds | PASS | PASS after an app race fix (hung before) | PASS after app fixes |
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
@@ -242,7 +242,14 @@ CASUP 5 hit a gfortran ICE in three places
 ([`compiler-issues/gfortran-alloc-coarray-dummy-section-ice.md`](compiler-issues/gfortran-alloc-coarray-dummy-section-ice.md)),
 worked around with local copies; for NAG it needed `IEEE_IS_NAN` instead
 of the nonstandard `ISNAN` and `EXECUTE_COMMAND_LINE` instead of `SYSTEM`
-in the tests. The solidification and cleavage runs use random numbers,
+in the tests. `cgca_redand` (logical AND across images) has a data race:
+every image reads `z[1]` after the final `SYNC ALL`, while image 1 may
+already overwrite it in the next call. In `cgca_sld2` some images then
+saw the next iteration's result and left the loop, and ifx hung in the
+coarray deallocation; one `SYNC ALL` after the read fixes it. `testABU`
+has a format with `I0` for a real value. The tests skipped are the
+Ising tests (they need CASUP's MPI halo module) and `testABK` (CrayPat
+calls). The solidification and cleavage runs use random numbers,
 so they were checked by their own consistency checks and by the final
 state (a single nucleus leaves every cell in grain 1).
 
