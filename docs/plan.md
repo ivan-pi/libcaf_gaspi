@@ -68,6 +68,7 @@ Living summary of the development plan. Decisions so far:
 | M6 | Teams | done |
 | M7 | Failed and stopped images | done |
 | M8 | Performance of inter-node communication | in progress |
+| M9 | Introspection module `caf_gaspi_info` (optional) | done |
 
 ## PRIF (libprif_gaspi)
 
@@ -87,19 +88,38 @@ A PRIF 0.8 implementation on the same runtime; see [prif.md](prif.md).
 
 A small, non-portable Fortran module (`caf_gaspi_info`), built as a
 separate library on top of libcaf_gaspi, with coarray-aware wrappers for
-what GASPI/GPI-2 exposes. Not part of the coarray ABI. To come after M8.
+what GASPI/GPI-2 exposes. Not part of the coarray ABI. Done: `info/`,
+built by default (`-DCAF_GASPI_INFO=OFF` leaves it out); compile with
+`-I<prefix>/include/libcaf_gaspi` and link with `-lcaf_gaspi_info`.
+Test: `tests/fortran/introspection.f90`.
 
-- Topology: host name of an image, images sharing this image's node and
-  this image's index among them (`gaspi_proc_local_rank`,
-  `gaspi_proc_local_num`, the machine file), NUMA socket
-  (`gaspi_numa_socket`); all in image indices of the current team.
-- Substrate: libcaf_gaspi and GPI-2 versions (`gaspi_version`), network
-  device (`gaspi_network_type`: TCP, InfiniBand, libfabric), limits
-  (segments, queues, notifications).
-- Memory: symmetric heap size, bytes in use and high-water mark.
+Kept minimal on purpose (easier to add than to remove): four
+procedures. One module, no separate GASPI and GPI-2 layers (GPI-2 is
+the only GASPI implementation), but the comments say where each value
+comes from: **GASPI** (the specification), **GPI-2** (the
+implementation: `gaspi_version` is GPI-2's version, the network device,
+the machine file) or **libcaf_gaspi**. Image indices are those of the
+current team.
 
-Not included: benchmarks (a separate driver program) and statistics
-(possibly later, as an OMPT/MPI_T-style tools interface).
+| Procedure | Source | Returns |
+|---|---|---|
+| `caf_substrate()` | all | e.g. `libcaf_gaspi 0.1.0, GASPI 17.1 via GPI-2 1.8.0 (TCP)` |
+| `caf_host_name([image])` | GPI-2 | host of an image, from the machine file |
+| `caf_node_images()` | GPI-2 | images on this image's host, increasing |
+| `call caf_heap_usage([size] [, in_use] [, peak])` | libcaf_gaspi | symmetric heap, bytes (`int64`) |
+
+Can be added on request: separate version strings, GASPI limits
+(segments, queues, notifications, transfer sizes), the NUMA socket
+(`gaspi_numa_socket`). Not included: benchmarks (a separate driver
+program) and statistics (possibly later, as an OMPT/MPI_T-style tools
+interface).
+
+libcaf_gaspi exports the queries the module needs in
+`include/caf_gaspi_query.h` (heap usage, GPI-2 version and network,
+current team's ranks); that header is internal, not a stable interface. GPI-2 reads
+the machine file only on its first rank: where the file is not
+readable on other hosts, an image knows only its own host name, and
+other images' names are blank and count as being on other nodes.
 
 ## Known limitations
 

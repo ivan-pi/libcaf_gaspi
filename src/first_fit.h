@@ -26,6 +26,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #ifndef CAF_GASPI_FIRST_FIT_H
 #define CAF_GASPI_FIRST_FIT_H
 
+#include <algorithm>
 #include <cstddef>
 #include <iterator>
 #include <map>
@@ -46,6 +47,8 @@ public:
   {
     free_.clear ();
     used_.clear ();
+    in_use_ = 0;
+    peak_ = 0;
     if (size > 0)
       free_.emplace (0, size);
   }
@@ -64,6 +67,8 @@ public:
         if (avail > bytes)
           free_.emplace (off + bytes, avail - bytes);
         used_.emplace (off, bytes);
+        in_use_ += bytes;
+        peak_ = std::max (peak_, in_use_);
         return off;
       }
     return std::nullopt;
@@ -80,6 +85,7 @@ public:
     std::size_t start = offset;
     std::size_t size = used->second;
     used_.erase (used);
+    in_use_ -= size;
 
     /* Coalesce with the following block.  */
     auto next = free_.lower_bound (start);
@@ -103,9 +109,25 @@ public:
     return true;
   }
 
+  /* Bytes in allocated blocks, and the most there have been since the
+     last reset.  */
+  [[nodiscard]] std::size_t
+  in_use () const
+  {
+    return in_use_;
+  }
+
+  [[nodiscard]] std::size_t
+  peak () const
+  {
+    return peak_;
+  }
+
 private:
   std::map<std::size_t, std::size_t> free_; /* Offset -> size.  */
   std::map<std::size_t, std::size_t> used_; /* Offset -> size.  */
+  std::size_t in_use_ = 0;
+  std::size_t peak_ = 0;
 };
 
 } // namespace caf_gaspi

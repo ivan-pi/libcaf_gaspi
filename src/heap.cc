@@ -160,6 +160,14 @@ heap_bytes ()
   return heap_size;
 }
 
+[[nodiscard]] heap_usage
+heap_stats ()
+{
+  return { .size = heap_size,
+           .in_use = blocks.in_use (),
+           .peak = blocks.peak () };
+}
+
 [[nodiscard]] bool
 heap_contains (const void *p, gaspi_offset_t *offset)
 {

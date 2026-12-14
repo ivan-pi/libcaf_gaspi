@@ -128,3 +128,12 @@ caf_test(barrier_failed GASPI_ONLY IMAGES 4 7)
 add_test(NAME hello.standalone COMMAND $<TARGET_FILE:hello>)
 set_tests_properties(hello.standalone PROPERTIES TIMEOUT 60
   PASS_REGULAR_EXPRESSION "Hello from image 1 of 1")
+
+# The optional introspection module.
+if(TARGET caf_gaspi_info)
+  caf_test(introspection GASPI_ONLY)
+  target_link_libraries(introspection PRIVATE caf_gaspi_info)
+  add_test(NAME introspection.standalone COMMAND $<TARGET_FILE:introspection>)
+  set_tests_properties(introspection.standalone PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "introspection: ok")
+endif()

@@ -45,7 +45,8 @@ if(NOT CAF_GASPI_GFORTRAN_ABI)
   return()
 endif()
 
-add_library(caf_gaspi SHARED random.cc)
+# query.cc: what the caf_gaspi_info module (info/) asks the runtime.
+add_library(caf_gaspi SHARED query.cc random.cc)
 target_link_libraries(caf_gaspi PRIVATE caf_gaspi_runtime)
 target_include_directories(caf_gaspi SYSTEM
   PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)

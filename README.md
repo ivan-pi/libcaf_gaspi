@@ -23,8 +23,11 @@ failed/stopped images. The unit tests, 79 of 82 GCC coarray tests and
 94 of 99 OpenCoarrays tests pass. Known gaps are on the gfortran side:
 whole-object coindexed copies of derived types with allocatable
 components, and `CO_BROADCAST` into unallocated components. All PRIF
-0.8 procedures are implemented too. Next is the performance of
-inter-node communication (M8); see the [project plan](docs/plan.md).
+0.8 procedures are implemented too. An optional, non-portable module
+`caf_gaspi_info` (`-lcaf_gaspi_info`) reports images' hosts, the
+library, GPI-2 version and network, and symmetric heap usage. Next is the
+performance of inter-node communication (M8); see the
+[project plan](docs/plan.md).
 
 ## Requirements
 
