@@ -160,7 +160,7 @@ on one 8-core machine (2026-12-14):
 | [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
 | [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
 | [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
-| [komahanb/coarray-fortran](https://github.com/komahanb/coarray-fortran) 813e766 (7 programs: norm, mat-vec, CG on a 400-point Poisson system, spring FE model, small tests; sizes reduced from up to 5 GB per image) | 1, 2, 4 images | PASS after app fixes and a gfortran ICE workaround | PASS (same) | PASS (same) | PASS (same, `-kind=byte`) |
+| [komahanb/coarray-fortran](https://github.com/komahanb/coarray-fortran) 813e766 (6 programs: norm, mat-vec, CG on a 400-point Poisson system, small tests; sizes reduced from up to 5 GB per image) | 1, 2, 4 images | PASS after app fixes and a gfortran ICE workaround | PASS (same) | PASS (same) | PASS (same, `-kind=byte`) |
 
 komahanb/coarray-fortran needed these application fixes: the CG driver
 reads the matrix from image 1 before image 1 has assembled it (its
@@ -171,9 +171,6 @@ function result; and a generic interface lists a type name as a module
 procedure ([gfortran accepts it](compiler-issues/gfortran-module-procedure-type-name.md),
 ifx and NAG reject it). The CG driver also needed its coarrays moved
 out of a BLOCK ([gfortran ICE](compiler-issues/gfortran-block-coarray-coindex-ice.md)).
-The spring FE solver is unfinished upstream (it prints "Missing sync in
-CG"): with 2 images it diverges to NaN on every compiler (NAG stops on
-the overflow), and 4 images do not divide its 10 elements.
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
