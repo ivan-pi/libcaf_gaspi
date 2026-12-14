@@ -55,6 +55,7 @@ A FAIL comment is one of:
 ## NAG Fortran 7.2
 
 - [Main-program arrays larger than 64 KiB are shared by all images](nagfor-main-program-array-shared.md)
+- [The compiler hangs on SELECT TYPE of an ASSOCIATE name defined in a pure procedure](nagfor-pure-associate-select-type-hang.md)
 - [Compiler panic on a coindexed reference with a vector subscript](nagfor-coindexed-vector-subscript.md)
 - [Collectives with STAT= hang after an image has failed](nagfor-collectives-failed-image-hang.md)
 - [Coindexed read from a failed image gives STAT zero](nagfor-failed-image-coindexed-stat.md)
