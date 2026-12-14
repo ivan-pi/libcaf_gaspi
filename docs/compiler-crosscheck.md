@@ -146,8 +146,7 @@ Besides the stopped-image regression above:
 
 ## Applications
 
-Four coarray applications (three by Neil N. Carlson, one by Vincent
-Magnin) were built with gfortran
+Coarray applications and tutorial programs were built with gfortran
 16.2 (libcaf_gaspi and libcaf_shmem), ifx 2026.1 and nagfor 7.2 and run
 on one 8-core machine (2026-12-14):
 
@@ -157,6 +156,9 @@ on one 8-core machine (2026-12-14):
 | [coarray-halo-exchange](https://github.com/nncarlson/coarray-halo-exchange) 5343c4a | methods 1, 1a, 1b, 2, 3, 4 on `debug` and B0/B1 data, 1, 2, 4, 8 images | PASS | crash from 2 images | PASS | PASS |
 | [index-map](https://github.com/nncarlson/index-map) 5e46cb9, CAF backend | 6 tests, `assert`, 3 examples (`NZ = 33`, compared with the serial result), 1-5, 8 images | PASS except 3 test bugs | crash or hang from 2 images | same 3 test bugs | same 3 test bugs |
 | [coarray_examples](https://github.com/vmagnin/coarray_examples) 18b8e3f (Buddhabrot, 10^7 samples, `CO_SUM` total checked against the sum of local totals) | 1-4, 8 images | PASS | PASS | PASS | FAIL (NAG bug and 2 app problems) |
+| [coarray_fortran_intel_tutorial](https://github.com/Beliavsky/coarray_fortran_intel_tutorial) b94f9e7 (`mcpi`, 2.4*10^7 trials) | 1-4, 8 images | PASS | PASS | PASS | PASS |
+| [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug), 1 tutorial bug | 1 tutorial bug | 2 FAIL (ifx bug), 1 tutorial bug | 1 tutorial bug |
+| [HASTY](https://github.com/szaghi/HASTY) 582b494 (branch `feature/add-coarray-buckets`; master has no coarray code) | not built | compile error (app) | compile error (app) | compile error (app) | compiler hang |
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
@@ -174,6 +176,22 @@ one formatted record ("Buffer overflow on output"; the record length
 limit is processor dependent, so the program should use stream access),
 and (3) from 2 images sums the wrong pixel array:
 [`compiler-issues/nagfor-main-program-array-shared.md`](compiler-issues/nagfor-main-program-array-shared.md).
+
+In the coarray tutorial, the two greeting programs do an internal WRITE
+to a coindexed variable (`write (unit=greetings[you], ...)`); gfortran
+and ifx lose the write
+([`compiler-issues/gfortran-coindexed-internal-write.md`](compiler-issues/gfortran-coindexed-internal-write.md)).
+The LOCK example prints `i[1]` on image 1 without synchronizing after
+the other images' updates, so it may print a partial product (seen
+with libcaf_gaspi and ifx); with a `SYNC ALL` before the print all
+compilers give n!. The error-handling fragment is incomplete (no `END`,
+tests `stat` instead of `sync_stat`) and was run in corrected form.
+
+HASTY's coarray branch passes a coindexed object with pointer
+components as an actual argument (C1537; gfortran rejects it) and
+deallocates a polymorphic pointer in an elemental procedure (C15106; ifx
+rejects it). NAG hangs compiling it:
+[`compiler-issues/nagfor-pure-associate-select-type-hang.md`](compiler-issues/nagfor-pure-associate-select-type-hang.md).
 
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`

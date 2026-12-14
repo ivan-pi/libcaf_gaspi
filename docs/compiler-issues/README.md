@@ -34,6 +34,7 @@ A FAIL comment is one of:
 - [Two CO_BROADCAST calls on a type with an allocatable component ICE](gfortran-co-broadcast-ice.md)
 - [Coindexed read from an assumed-shape coarray dummy crashes in the getter](gfortran-coindexed-get-assumed-shape.md)
 - [Coindexed substring as an rvalue does not compile](gfortran-coindexed-substring-rvalue.md)
+- [An internal WRITE to a coindexed variable is lost](gfortran-coindexed-internal-write.md)
 - [Let the coarray library use one-sided RMA for simple coindexed accesses](gfortran-direct-rma-proposal.md)
 - [The library gets no descriptor at END TEAM or MOVE_ALLOC](gfortran-end-team-descriptor.md)
 - [MODULE PROCEDURE rejects a dummy procedure whose interface is BIND(C)](gfortran-modproc-bindc-dummy.md)
@@ -47,6 +48,7 @@ A FAIL comment is one of:
 ## Intel ifx 2026.1
 
 - [CO_MAX and CO_MIN leave a character argument unchanged](ifx-co-max-character.md)
+- [An internal WRITE to a coindexed variable is lost](ifx-coindexed-internal-write.md)
 - [CO_REDUCE with a COMPLEX operation gives a wrong result](ifx-co-reduce-complex.md)
 - [CO_REDUCE on INTEGER(INT64) combines only the low 32 bits](ifx-co-reduce-int64.md)
 - [`FAIL IMAGE` after a logical IF is rejected](ifx-fail-image-logical-if.md)
