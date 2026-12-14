@@ -89,6 +89,7 @@ caf_test(get_put_array)
 caf_test(alloc_coarray_access)
 caf_test(derived_type_access)
 caf_test(sync_images)
+caf_test(co_scan_tree)
 # libcaf_shmem 16.2 does not report STAT_LOCKED when an image locks a
 # lock it already holds, and then hangs.
 caf_test(locks_critical SHMEM_BROKEN_FROM 1)
