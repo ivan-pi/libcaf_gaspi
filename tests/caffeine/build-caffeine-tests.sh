@@ -17,7 +17,6 @@
 
 set -eu
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 fc=gfortran
 cc=""
 out_dir="$PWD/caffeine-tests"
@@ -38,6 +37,10 @@ while getopts "c:C:o:s:p:" opt; do
     *) exit 2 ;;
   esac
 done
+if [ -z "$prif_build" ]; then
+  echo "build-caffeine-tests.sh: -p PRIF_BUILD_DIR is required" >&2
+  exit 2
+fi
 src_dir="${src_dir:-$out_dir/src}"
 mkdir -p "$out_dir" "$src_dir"
 out_dir=$(cd "$out_dir" && pwd)
@@ -80,16 +83,10 @@ esac
 
 files=("$a/src/assert_m.F90" "$j/src/julienne_m.F90" "$j"/src/julienne/*.F90
        "$c/src/caffeine/unit_test_parameters_m.F90")
-libs=()
-if [ -n "$prif_build" ]; then
-  flags+=(-I"$prif_build/src/prif/mod")
-  # A non-executable stack, as on CI runners, also when run locally.
-  libs=(-L"$prif_build/lib" -lprif_gaspi -Wl,-rpath,"$prif_build/lib"
-        -Wl,-z,noexecstack)
-else
-  echo "build-caffeine-tests.sh: -p PRIF_BUILD_DIR is required" >&2
-  exit 2
-fi
+flags+=(-I"$prif_build/src/prif/mod")
+# A non-executable stack, as on CI runners, also when run locally.
+libs=(-L"$prif_build/lib" -lprif_gaspi -Wl,-rpath,"$prif_build/lib"
+      -Wl,-z,noexecstack)
 for f in "$c"/test/*.F90; do
   case "$(basename "$f")" in
     test-utils.F90 | test-uses-alloc.F90) ;;  # included, not compiled
@@ -123,5 +120,5 @@ if [ ${#todo[@]} -ne 0 ]; then
 fi
 
 "$cc" -c "$c/test/prif_support_test.c" -o prif_support_test.o
-"$fc" ./*.o "${libs[@]+"${libs[@]}"}" -o caffeine_tests
+"$fc" ./*.o "${libs[@]}" -o caffeine_tests
 echo "built $out_dir/caffeine_tests"

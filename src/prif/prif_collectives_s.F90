@@ -71,17 +71,21 @@ submodule (prif:prif_common_s) prif_collectives_s
       integer(c_size_t), value :: errmsg_len
     end subroutine c_co_reduce
 
-    subroutine c_co_reduce_bytes(p, elem, count, op, cdata, result_image, &
-        stat, errmsg, errmsg_len) bind(C, name='prif_gaspi_co_reduce_bytes')
+    ! Returns whether this image takes the result, which the contiguous
+    ! buffer already holds.
+    function c_co_reduce_buffer(p, count, elem, op, cdata, result_image, &
+        stat, errmsg, errmsg_len) result(take) &
+        bind(C, name='prif_gaspi_co_reduce_buffer')
       import :: c_funptr, c_int, c_ptr, c_size_t
       type(c_ptr), value :: p
-      integer(c_size_t), value :: elem, count
+      integer(c_size_t), value :: count, elem
       type(c_funptr), value :: op
       type(c_ptr), value :: cdata
       integer(c_int), value :: result_image
       type(c_ptr), value :: stat, errmsg
       integer(c_size_t), value :: errmsg_len
-    end subroutine c_co_reduce_bytes
+      integer(c_int) :: take
+    end function c_co_reduce_buffer
   end interface
 
 contains
@@ -250,18 +254,18 @@ contains
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     integer(c_int), target :: s
     character(kind=c_char), target :: buf(msg_len)
-    integer(c_int) :: root
+    integer(c_int) :: root, take
     procedure(prif_operation_wrapper_interface), pointer :: op
     op => operation_wrapper
     root = 0
     if (present(result_image)) root = result_image
     if (present(stat)) then
-      call c_co_reduce_bytes(a_ptr, element_size, element_count, &
+      take = c_co_reduce_buffer(a_ptr, element_count, element_size, &
           c_funloc(op), cdata, root, c_loc(s), c_loc(buf), &
           int(msg_len, c_size_t))
       call finish(s, buf, stat, errmsg, errmsg_alloc)
     else
-      call c_co_reduce_bytes(a_ptr, element_size, element_count, &
+      take = c_co_reduce_buffer(a_ptr, element_count, element_size, &
           c_funloc(op), cdata, root, c_null_ptr, c_null_ptr, &
           0_c_size_t)
     end if
