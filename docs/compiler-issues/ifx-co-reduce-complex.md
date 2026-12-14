@@ -20,4 +20,11 @@ returns the value of the last image, `(1, 2)`, instead of the product
 as libcaf_shmem, which calls the operation as if it returned a pointer;
 ifx may have the same calling-convention mismatch.
 
+The regression test `tests/fortran/co_reduce_types.f90` (complex(real32)
+and complex(real64) operations) goes further: with 2 and 4 images every
+image dies with SIGSEGV inside `PMPI_Allreduce` called from
+`for_rtl_ICAF_USER`, yet the job ends with exit status 0. When
+cross-checking with ifx, read the program's own output rather than the
+exit status.
+
 **Workaround:** none needed in libcaf_gaspi.

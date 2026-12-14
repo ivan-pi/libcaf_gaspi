@@ -30,8 +30,10 @@ pointer to the result. A COMPLEX function result is returned in SSE
 registers (x86-64 psABI: like C `_Complex float` / `_Complex double`),
 so the library copies from whatever address is left in `rax`.
 `complex(real32)` (8 bytes) is sent to `assign_64`, which takes the
-result from `rax` instead of `xmm0`. `INTEGER(16)` (returned in
-`rax:rdx`) has the same problem.
+result from `rax` instead of `xmm0`. `INTEGER(16)`, returned in
+`rax:rdx`, has the same problem. (Only gfortran and flang have a 128-bit
+integer; with ifx and nagfor `selected_int_kind(30)` is -1, so the
+regression test falls back to int64 there.)
 
 **Fix in libcaf_gaspi** (`src/collectives.cc`, `user_combiner`): call
 COMPLEX(4) and COMPLEX(8) operations as functions returning
