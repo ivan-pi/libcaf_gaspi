@@ -160,7 +160,6 @@ on one 8-core machine (2026-12-14):
 | [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
 | [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
 | [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
-| [HASTY](https://github.com/szaghi/HASTY) 582b494 (branch `feature/add-coarray-buckets`; master has no coarray code) | not built | compile error (app) | compile error (app) | compile error (app) | compiler hang |
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
@@ -215,12 +214,6 @@ it, so results depended on timing and differed between runtimes; with the
 fix gfortran with both libraries, ifx and NAG agree), and for NAG an
 `impure` on an elemental function that passes an `INTENT(IN)` dummy to
 `C_LOC` (C1599).
-
-HASTY's coarray branch passes a coindexed object with pointer
-components as an actual argument (C1537; gfortran rejects it) and
-deallocates a polymorphic pointer in an elemental procedure (C15106; ifx
-rejects it). NAG hangs compiling it:
-[`compiler-issues/nagfor-pure-associate-select-type-hang.md`](compiler-issues/nagfor-pure-associate-select-type-hang.md).
 
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`
