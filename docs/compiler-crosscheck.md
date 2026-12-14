@@ -160,6 +160,8 @@ on one 8-core machine (2026-12-14):
 | [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
 | [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
 | [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
+| [cofortran](https://github.com/takuya4880/cofortran) 34421cd (2-D MHD, 120x80 cells to t = 5; final fields compared on the global grid) | 1x1, 2x1, 2x2 images | PASS after a race fix (bit-identical across decompositions and to libcaf_shmem) | PASS (same) | PASS (agrees to 3e-12) with OpenMP off (ifx ICE) | PASS (agrees to 3e-12) |
+| [MHD-3dmlw](https://github.com/takuya4880/MHD-3dmlw) c31fdb8 (3-D MHD, 48x12x48 cells to t = 1) | 1x1x1, 2x1x1, 1x2x1, 1x1x2 images | PASS (bit-identical across decompositions and to libcaf_shmem) | PASS (same) | PASS (agrees to 7e-12) | does not compile (NAG bug) |
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
@@ -214,6 +216,25 @@ it, so results depended on timing and differed between runtimes; with the
 fix gfortran with both libraries, ifx and NAG agree), and for NAG an
 `impure` on an elemental function that passes an `INTENT(IN)` dummy to
 `C_LOC` (C1599).
+
+cofortran has a data race in its boundary exchange: `periodicbc`
+copies whole columns of the x neighbours, including their corner ghost
+cells, while those neighbours are still filling them (physical boundary
+conditions and the z exchange), so results changed from run to run with
+gfortran (both libraries) and NAG, by up to 1e-3 relative. Two `SYNC ALL`
+(after the physical boundary conditions and between the x and z
+exchanges) make every decomposition bit-identical. It also calls
+`omp_set_num_threads` unconditionally (now `!$`-guarded, so it builds
+without OpenMP). ifx ICEs on `detdt.f90` with `-qopenmp`
+([`compiler-issues/ifx-openmp-workshare-coindexed-ice.md`](compiler-issues/ifx-openmp-workshare-coindexed-ice.md)).
+
+MHD-3dmlw calls the nonstandard `SYSTEM` (now `EXECUTE_COMMAND_LINE`).
+On grids much coarser than intended (24x8x24) the solution becomes NaN
+after a few steps and the time loop never ends, since `t > tend` is
+never true for NaN. NAG cannot compile it
+([`compiler-issues/nagfor-coarray-component-scalar-assign.md`](compiler-issues/nagfor-coarray-component-scalar-assign.md)).
+Under `ulimit -v 2G`, libcaf_shmem crashes at start-up (it reserves its
+shared heap up front) and ifx (Intel MPI) hangs; libcaf_gaspi runs.
 
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`

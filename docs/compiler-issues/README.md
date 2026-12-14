@@ -52,6 +52,7 @@ A FAIL comment is one of:
 
 ## Intel ifx 2026.1
 
+- [OpenMP WORKSHARE plus a coindexed read in one procedure ICEs](ifx-openmp-workshare-coindexed-ice.md)
 - [CO_MAX and CO_MIN leave a character argument unchanged](ifx-co-max-character.md)
 - [A coindexed component is accepted as a pointer target](ifx-coindexed-data-target.md)
 - [An internal WRITE to a coindexed variable is lost](ifx-coindexed-internal-write.md)
@@ -62,6 +63,7 @@ A FAIL comment is one of:
 
 ## NAG Fortran 7.2
 
+- [A scalar assigned to an array component of a coarray: the generated C does not compile](nagfor-coarray-component-scalar-assign.md)
 - [Main-program arrays larger than 64 KiB are shared by all images](nagfor-main-program-array-shared.md)
 - [The compiler hangs on SELECT TYPE of an ASSOCIATE name defined in a pure procedure](nagfor-pure-associate-select-type-hang.md)
 - [Compiler panic on a coindexed reference with a vector subscript](nagfor-coindexed-vector-subscript.md)
