@@ -37,8 +37,6 @@ submodule (prif) prif_common_s
   integer, parameter :: msg_len = 128
 
   ! STAT= values of libcaf.h (enum caf_stat_codes).
-  integer(c_int), parameter :: caf_stat_locked = 1
-  integer(c_int), parameter :: caf_stat_locked_other_image = 2
   integer(c_int), parameter :: caf_stat_stopped_image = 6000
   integer(c_int), parameter :: caf_stat_failed_image = 6001
   integer(c_int), parameter :: caf_stat_unlocked_failed_image = 6002
@@ -172,6 +170,18 @@ submodule (prif) prif_common_s
       integer(c_intptr_t) :: addr
     end function c_heap_address
 
+    subroutine c_heap_free(offset) bind(C, name='prif_gaspi_heap_free')
+      import :: c_int64_t
+      integer(c_int64_t), value :: offset
+    end subroutine c_heap_free
+
+    function c_team_size(number) result(n) &
+        bind(C, name='prif_gaspi_team_size')
+      import :: c_int
+      integer(c_int), value :: number
+      integer(c_int) :: n
+    end function c_team_size
+
     function c_transfer(put, image, remote, buffer, size) result(status) &
         bind(C, name='prif_gaspi_transfer')
       import :: c_int, c_intptr_t, c_ptr, c_size_t
@@ -184,12 +194,6 @@ submodule (prif) prif_common_s
   end interface
 
 contains
-
-  ! Stop with an error for a procedure that is not implemented yet.
-  subroutine unimplemented(name)
-    character(len=*), intent(in) :: name
-    error stop 'libcaf_gaspi: ' // name // ' is not implemented yet'
-  end subroutine unimplemented
 
   ! The PRIF STAT= value for a libcaf one.
   pure function prif_stat(caf_stat) result(stat)
@@ -246,15 +250,32 @@ contains
     call c_f_pointer(handle%info, d)
   end function desc
 
-  ! Address of byte OFFSET of the coarray of D on initial-team IMAGE.
-  function remote_address(d, image, offset) result(addr)
-    type(descriptor), intent(in) :: d
+  ! Address of byte OFFSET of the coarray of HANDLE on initial-team
+  ! IMAGE.
+  function remote_address(handle, image, offset) result(addr)
+    type(prif_coarray_handle), intent(in) :: handle
     integer(c_int), intent(in) :: image
     integer(c_size_t), intent(in) :: offset
     integer(c_intptr_t) :: addr
+    type(descriptor), pointer :: d
+    d => desc(handle)
     addr = c_heap_address(image, d%alloc%heap_offset) &
         + int(d%data_offset + offset, c_intptr_t)
   end function remote_address
+
+  ! Report error S with message MSG through the PRIF arguments; without
+  ! STAT=, stop with MSG.
+  subroutine fail(s, msg, stat, errmsg, errmsg_alloc)
+    integer(c_int), intent(in) :: s
+    character(len=*), intent(in) :: msg
+    integer(c_int), intent(out), optional :: stat
+    character(len=*), intent(inout), optional :: errmsg
+    character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
+    if (.not. present(stat)) error stop msg
+    stat = s
+    if (present(errmsg)) errmsg = msg
+    if (present(errmsg_alloc)) errmsg_alloc = msg
+  end subroutine fail
 
   ! Report STATUS of a transfer (0, a libcaf STAT value or -1).
   subroutine transferred(status, what, stat, errmsg, errmsg_alloc)
@@ -264,20 +285,22 @@ contains
     character(len=*), intent(inout), optional :: errmsg
     character(len=:), intent(inout), allocatable, optional :: errmsg_alloc
     character(len=:), allocatable :: msg
-    if (present(stat)) stat = prif_stat(status)
-    if (status == 0) return
-    select case (prif_stat(status))
+    integer(c_int) :: s
+    if (status == 0) then
+      if (present(stat)) stat = 0
+      return
+    end if
+    s = prif_stat(status)
+    select case (s)
     case (PRIF_STAT_FAILED_IMAGE)
       msg = what // ': image has failed'
     case (PRIF_STAT_STOPPED_IMAGE)
       msg = what // ': image has stopped'
     case default
       msg = what // ': address not allocated by prif'
-      if (present(stat)) stat = 1
+      s = 1
     end select
-    if (.not. present(stat)) error stop msg
-    if (present(errmsg)) errmsg = msg
-    if (present(errmsg_alloc)) errmsg_alloc = msg
+    call fail(s, msg, stat, errmsg, errmsg_alloc)
   end subroutine transferred
 
   ! The caf_team_t of TEAM, or null (the current team) if absent.
@@ -312,6 +335,31 @@ contains
       status = prif_stat(caf_image_status(image, c_null_ptr))
     end if
   end function status_in
+
+  ! Run the final procedure of the allocation A, if any, on HANDLE.
+  subroutine finalize_allocation(a, handle)
+    ! Here, not in the submodule: gfortran 16.2 loses the BIND(C) of
+    ! C_FUNPTR in the descendants of a submodule that imports it.
+    use, intrinsic :: iso_c_binding, only: c_f_procpointer, c_null_funptr
+    type(allocation), intent(in) :: a
+    type(prif_coarray_handle), intent(in) :: handle
+    procedure(prif_coarray_cleanup_interface), pointer :: fp
+    if (a%final_proc == 0) return
+    call c_f_procpointer(transfer(a%final_proc, c_null_funptr), fp)
+    call fp(handle)
+  end subroutine finalize_allocation
+
+  ! Free the allocation A: its heap memory, its descriptor and A.
+  subroutine release_allocation(a)
+    type(allocation), pointer, intent(in) :: a
+    type(allocation), pointer :: p
+    ! A copy: A may be a component of the descriptor freed here.
+    p => a
+    call c_heap_free(p%heap_offset)
+    call unlink_allocation(p)
+    deallocate (p%owner)
+    deallocate (p)
+  end subroutine release_allocation
 
   subroutine link_allocation(a)
     type(allocation), pointer, intent(in) :: a

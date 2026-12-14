@@ -24,12 +24,11 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "caf_gaspi.h"
+#include "first_fit.h"
 
 #include <GASPI_Ext.h>
 
 #include <cstdint>
-#include <iterator>
-#include <map>
 
 /* Coarray allocation is collective, and every image performs the same
    sequence of allocations and deallocations.  A deterministic
@@ -45,10 +44,7 @@ namespace
 constexpr std::size_t heap_alignment = 64;
 
 std::size_t heap_size = 0;
-/* Free blocks, offset -> size, coalesced.  */
-std::map<gaspi_offset_t, std::size_t> free_blocks;
-/* Allocated blocks, offset -> size.  */
-std::map<gaspi_offset_t, std::size_t> used_blocks;
+first_fit blocks;
 
 } // namespace
 
@@ -90,23 +86,37 @@ heap_atomic (gaspi_rank_t rank, Op op)
 } // namespace
 
 [[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_fetch_add (gaspi_segment_id_t seg, gaspi_offset_t off,
+                   gaspi_rank_t rank, gaspi_atomic_value_t add)
+{
+  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
+    return gaspi_atomic_fetch_add (seg, off, rank, add, old, GASPI_BLOCK);
+  });
+}
+
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off,
+                      gaspi_rank_t rank, gaspi_atomic_value_t expect,
+                      gaspi_atomic_value_t desired)
+{
+  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
+    return gaspi_atomic_compare_swap (seg, off, rank, expect, desired, old,
+                                      GASPI_BLOCK);
+  });
+}
+
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
                 gaspi_atomic_value_t add)
 {
-  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
-    return gaspi_atomic_fetch_add (heap_segment, off, rank, add, old,
-                                   GASPI_BLOCK);
-  });
+  return segment_fetch_add (heap_segment, off, rank, add);
 }
 
 [[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
                    gaspi_atomic_value_t expect, gaspi_atomic_value_t desired)
 {
-  return heap_atomic (rank, [&] (gaspi_atomic_value_t *old) {
-    return gaspi_atomic_compare_swap (heap_segment, off, rank, expect, desired,
-                                      old, GASPI_BLOCK);
-  });
+  return segment_compare_swap (heap_segment, off, rank, expect, desired);
 }
 
 void
@@ -115,70 +125,39 @@ heap_init (std::size_t bytes)
   heap_size = align_up (bytes, heap_alignment);
   heap_base
       = create_segment (heap_segment, heap_size, GASPI_MEM_UNINITIALIZED);
-  free_blocks.clear ();
-  used_blocks.clear ();
-  free_blocks.emplace (0, heap_size);
+  blocks.reset (heap_size);
 }
 
 void
 heap_finalize ()
 {
-  free_blocks.clear ();
-  used_blocks.clear ();
+  blocks.reset (0);
   heap_base = nullptr;
 }
 
 [[nodiscard]] bool
 heap_alloc (std::size_t bytes, gaspi_offset_t *offset)
 {
-  const std::size_t need = align_up (bytes == 0 ? 1 : bytes, heap_alignment);
-  /* First fit.  */
-  for (auto it = free_blocks.begin (); it != free_blocks.end (); ++it)
-    {
-      if (it->second < need)
-        continue;
-      const gaspi_offset_t off = it->first;
-      const std::size_t rest = it->second - need;
-      free_blocks.erase (it);
-      if (rest > 0)
-        free_blocks.emplace (off + need, rest);
-      used_blocks.emplace (off, need);
-      *offset = off;
-      return true;
-    }
-  return false;
+  const auto off
+      = blocks.alloc (align_up (bytes == 0 ? 1 : bytes, heap_alignment));
+  if (!off)
+    return false;
+  *offset = *off;
+  return true;
 }
 
 void
 heap_free (gaspi_offset_t offset)
 {
-  auto used = used_blocks.find (offset);
-  if (used == used_blocks.end ())
+  if (!blocks.release (offset))
     fatal ("heap_free: invalid offset %lu",
            static_cast<unsigned long> (offset));
-  std::size_t size = used->second;
-  gaspi_offset_t start = offset;
-  used_blocks.erase (used);
+}
 
-  /* Coalesce with the following block.  */
-  auto next = free_blocks.lower_bound (start);
-  if (next != free_blocks.end () && start + size == next->first)
-    {
-      size += next->second;
-      next = free_blocks.erase (next);
-    }
-  /* Coalesce with the preceding block.  */
-  if (next != free_blocks.begin ())
-    {
-      auto prev = std::prev (next);
-      if (prev->first + prev->second == start)
-        {
-          start = prev->first;
-          size += prev->second;
-          free_blocks.erase (prev);
-        }
-    }
-  free_blocks.emplace (start, size);
+[[nodiscard]] std::size_t
+heap_bytes ()
+{
+  return heap_size;
 }
 
 [[nodiscard]] bool

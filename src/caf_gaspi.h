@@ -64,6 +64,9 @@ constexpr gaspi_segment_id_t am_segment = 1;     /* Requests (am.cc).  */
 constexpr gaspi_segment_id_t sync_segment = 2;   /* Notifications only.  */
 constexpr gaspi_segment_id_t coll_segment = 3;   /* Collectives.  */
 constexpr gaspi_segment_id_t status_segment = 4; /* Image status words.  */
+/* libprif_gaspi only (prif_runtime.cc).  */
+constexpr gaspi_segment_id_t prif_heap_segment = 5;    /* prif_allocate.  */
+constexpr gaspi_segment_id_t prif_staging_segment = 6; /* Transfers.  */
 
 /* Create segment ID of BYTES bytes on all images and return its local
    address.  */
@@ -415,6 +418,8 @@ void heap_finalize ();
 /* Returns false if the heap is exhausted.  */
 [[nodiscard]] bool heap_alloc (std::size_t bytes, gaspi_offset_t *offset);
 void heap_free (gaspi_offset_t offset);
+/* Size of this image's heap in bytes.  */
+[[nodiscard]] std::size_t heap_bytes ();
 /* Base address of this image's heap (heap.cc).  */
 extern char *heap_base;
 [[nodiscard]] inline void *
@@ -442,6 +447,15 @@ heap_fetch_add (gaspi_offset_t off, gaspi_rank_t rank,
 [[nodiscard]] std::optional<gaspi_atomic_value_t>
 heap_compare_swap (gaspi_offset_t off, gaspi_rank_t rank,
                    gaspi_atomic_value_t expect, gaspi_atomic_value_t desired);
+/* The same on the 64-bit word at OFF of segment SEG (heap_segment or
+   one of PRIF's segments).  */
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_fetch_add (gaspi_segment_id_t seg, gaspi_offset_t off,
+                   gaspi_rank_t rank, gaspi_atomic_value_t add);
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
+segment_compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off,
+                      gaspi_rank_t rank, gaspi_atomic_value_t expect,
+                      gaspi_atomic_value_t desired);
 
 /* Compiler-generated accessors (accessor.cc).  */
 using accessor_t
@@ -627,12 +641,12 @@ void collectives_init ();
 /* Combine COUNT elements: DST = op (DST, SRC).  */
 using combiner
     = std::function<void (char *dst, const char *src, std::size_t count)>;
-/* Allreduce of DATA (COUNT elements of ELEM bytes) in place over the
-   current team, COMBINE called once per chunk.  Returns 0, or
+/* Allreduce of DATA (COUNT elements of ELEM bytes) in place over team
+   T, COMBINE called once per chunk.  Returns 0, or
    CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE.  */
-[[nodiscard]] int allreduce_current (char *data, std::size_t count,
-                                     std::size_t elem,
-                                     const combiner &combine);
+[[nodiscard]] int allreduce (char *data, std::size_t count, std::size_t elem,
+                             const combiner &combine,
+                             const team &t = *current_team);
 /* Sum of VALUE over all images; every image must call it.  */
 [[nodiscard]] std::uint64_t sum_u64 (std::uint64_t value);
 /* Element-wise sum of VALUES over T, in place.  Returns 0,
