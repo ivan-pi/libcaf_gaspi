@@ -6,6 +6,14 @@
 - **Upstream:** not filed yet
 - **Reproducer:** [`reproducers/gfortran-co-broadcast-alloc-comp.f90`](reproducers/gfortran-co-broadcast-alloc-comp.f90)
 
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| fail (runtime error) | fail (crash) | fail (crash) | pass | pass |
+
+libcaf_gaspi stops with its diagnostic (the workaround).
+
 `CO_BROADCAST` of a derived type with allocatable components broadcasts
 each component into the receiver's existing storage. It never allocates
 or reallocates the components, as F2023 16.9.54 requires (A becomes

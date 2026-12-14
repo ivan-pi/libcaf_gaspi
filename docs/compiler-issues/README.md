@@ -10,11 +10,16 @@ compilers; their reproducers are reduced from the failing tests. Where
 libcaf_shmem (GCC's own library) differs from libcaf_gaspi, see
 [`../shmem-differences.md`](../shmem-differences.md).
 
+The reproducers were run on 2026-12-14 with gfortran 16.2 (libcaf_gaspi,
+libcaf_shmem, and OpenCoarrays 2.11.0 on Intel MPI), ifx 2026.1 and nagfor
+7.2; each file has the cross-check table. "n/a" means the OpenCoarrays
+build has no failed-image support.
+
 ## gfortran 16.2
 
 - [ATOMIC_CAS with expressions as COMPARE and NEW crashes](gfortran-atomic-cas-expressions.md)
 - [Components allocated by assignment are registered as coarrays](gfortran-caf-alloc-type-components.md)
-- [Coindexed access to a `class(t)` coarray dummy goes to the wrong image](gfortran-class-dummy-cobound.md)
+- [Coindexed access to a scalar `class(t)` coarray dummy goes to the wrong image](gfortran-class-dummy-cobound.md)
 - [CO_BROADCAST of allocatable components passes a descriptor with uninitialised span and offset](gfortran-co-broadcast-alloc-comp-span.md)
 - [CO_BROADCAST does not (re)allocate allocatable components](gfortran-co-broadcast-alloc-comp.md)
 - [Two CO_BROADCAST calls on a type with an allocatable component ICE](gfortran-co-broadcast-ice.md)
@@ -25,6 +30,7 @@ libcaf_shmem (GCC's own library) differs from libcaf_gaspi, see
 - [MODULE PROCEDURE rejects a dummy procedure whose interface is BIND(C)](gfortran-modproc-bindc-dummy.md)
 - [`NUM_IMAGES (TEAM_NUMBER=n)` is rejected](gfortran-num-images-team-number-keyword.md)
 - [Nested submodule loses BIND(C) of C_FUNPTR read from the parent's .smod](gfortran-smod-c-funptr-bindc.md)
+- [ISO_FORTRAN_ENV has no STAT_UNLOCKED_FAILED_IMAGE](gfortran-stat-unlocked-failed-image.md)
 
 ## Intel ifx 2026.1
 
@@ -38,9 +44,8 @@ libcaf_shmem (GCC's own library) differs from libcaf_gaspi, see
 - [Compiler panic on a coindexed reference with a vector subscript](nagfor-coindexed-vector-subscript.md)
 - [Collectives with STAT= hang after an image has failed](nagfor-collectives-failed-image-hang.md)
 - [Coindexed read from a failed image gives STAT zero](nagfor-failed-image-coindexed-stat.md)
-- [FORM TEAM is not available with one image](nagfor-form-team-single-image.md)
+- [FORM TEAM and GET_TEAM are not available with one image](nagfor-form-team-single-image.md)
 - [Repeated non-repeatable RANDOM_INIT gives the same seed](nagfor-random-init-repeat.md)
-- [STAT= together with TEAM= in an image selector is rejected](nagfor-stat-in-image-selector.md)
 - [Two zero-size collectives in a row hang](nagfor-zero-size-collectives.md)
 
 ## OpenCoarrays 2.11.0 tests
