@@ -1,6 +1,7 @@
 # gfortran: coindexed read from an assumed-shape coarray dummy crashes in the getter
 
 Status: **not filed yet**. This is a draft for GCC Bugzilla, component `fortran`.
+Reproducer: [`reproducers/gfortran-coindexed-get-assumed-shape.f90`](reproducers/gfortran-coindexed-get-assumed-shape.f90).
 
 We found this while running the EPCC cafbench micro-benchmarks. Their
 `cafget` routines read `source(i:j)[image]`, where `source` is a dummy
