@@ -24,8 +24,8 @@ failed/stopped images. The unit tests, 79 of 82 GCC coarray tests and
 whole-object coindexed copies of derived types with allocatable
 components, and `CO_BROADCAST` into unallocated components. All PRIF
 0.8 procedures are implemented too. An optional, non-portable module
-`caf_gaspi_info` (`-lcaf_gaspi_info`) reports images' hosts, GPI-2
-version, network and limits, and symmetric heap usage. Next is the
+`caf_gaspi_info` (`-lcaf_gaspi_info`) reports images' hosts, the
+library, GPI-2 version and network, and symmetric heap usage. Next is the
 performance of inter-node communication (M8); see the
 [project plan](docs/plan.md).
 

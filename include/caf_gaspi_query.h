@@ -51,24 +51,15 @@ extern "C"
     uint64_t high_water;
   };
 
-  /* GPI-2 and its limits, as reported by GASPI on this image.  */
+  /* GASPI/GPI-2 on this image.  */
   struct caf_gaspi_gaspi_info
   {
     int version_major; /* GPI-2 version (gaspi_version).  */
     int version_minor;
     int version_revision;
-    int network;     /* gaspi_network_t (gaspi_network_type).  */
-    int rank;        /* gaspi_proc_rank, 0-based (initial team).  */
-    int nranks;      /* gaspi_proc_num.  */
-    int numa_socket; /* gaspi_numa_socket, -1 if unavailable.  */
-    int64_t segment_max;
-    int64_t segment_num; /* Segments allocated (by libcaf_gaspi).  */
-    int64_t queue_num;   /* Queues in use.  */
-    int64_t queue_max;
-    int64_t queue_size_max;
-    int64_t notification_num;
-    int64_t transfer_size_max;
-    int64_t passive_transfer_size_max;
+    int network; /* gaspi_network_t (gaspi_network_type).  */
+    int rank;    /* gaspi_proc_rank, 0-based (initial team).  */
+    int nranks;  /* gaspi_proc_num.  */
   };
 
   int caf_gaspi_query_heap (struct caf_gaspi_heap_info *info);
