@@ -25,8 +25,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
-#include <GASPI_Ext.h>
-
 #include <cmath>
 
 #pragma GCC visibility push(default)
@@ -43,17 +41,6 @@ namespace
 running ()
 {
   return state.initialized && !state.finalized && current_team != nullptr;
-}
-
-/* The value of a GASPI query for a gaspi_number_t / gaspi_size_t, or -1
-   if it fails.  */
-template <typename T, typename Query>
-[[nodiscard]] std::int64_t
-gaspi_value (Query query)
-{
-  T value{};
-  return query (&value) == GASPI_SUCCESS ? static_cast<std::int64_t> (value)
-                                         : -1;
 }
 
 } // namespace
@@ -91,22 +78,6 @@ caf_gaspi_query_gaspi (caf_gaspi_gaspi_info *info)
                       : -1;
   info->rank = static_cast<int> (state.rank);
   info->nranks = static_cast<int> (state.nranks);
-  gaspi_uchar socket = 0;
-  info->numa_socket = gaspi_numa_socket (&socket) == GASPI_SUCCESS
-                          ? static_cast<int> (socket)
-                          : -1;
-
-  info->segment_max = gaspi_value<gaspi_number_t> (gaspi_segment_max);
-  info->segment_num = gaspi_value<gaspi_number_t> (gaspi_segment_num);
-  info->queue_num = gaspi_value<gaspi_number_t> (gaspi_queue_num);
-  info->queue_max = gaspi_value<gaspi_number_t> (gaspi_queue_max);
-  info->queue_size_max = gaspi_value<gaspi_number_t> (gaspi_queue_size_max);
-  info->notification_num
-      = gaspi_value<gaspi_number_t> (gaspi_notification_num);
-  info->transfer_size_max
-      = gaspi_value<gaspi_size_t> (gaspi_transfer_size_max);
-  info->passive_transfer_size_max
-      = gaspi_value<gaspi_size_t> (gaspi_passive_transfer_size_max);
   return 0;
 }
 
