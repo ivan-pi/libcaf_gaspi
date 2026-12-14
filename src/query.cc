@@ -33,10 +33,6 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include "caf_gaspi_query.h"
 #pragma GCC visibility pop
 
-#ifndef CAF_GASPI_VERSION
-#error "CAF_GASPI_VERSION must be defined by the build"
-#endif
-
 using namespace caf_gaspi;
 
 namespace
@@ -62,21 +58,13 @@ gaspi_value (Query query)
 
 } // namespace
 
-const char *
-caf_gaspi_query_version (void)
-{
-  return CAF_GASPI_VERSION;
-}
-
 int
 caf_gaspi_query_heap (caf_gaspi_heap_info *info)
 {
   if (info == nullptr || !running ())
     return 1;
   const auto [size, in_use, high_water] = heap_stats ();
-  info->size = size;
-  info->in_use = in_use;
-  info->high_water = high_water;
+  *info = { .size = size, .in_use = in_use, .high_water = high_water };
   return 0;
 }
 
@@ -103,13 +91,6 @@ caf_gaspi_query_gaspi (caf_gaspi_gaspi_info *info)
                       : -1;
   info->rank = static_cast<int> (state.rank);
   info->nranks = static_cast<int> (state.nranks);
-  gaspi_rank_t local = 0;
-  info->local_rank = gaspi_proc_local_rank (&local) == GASPI_SUCCESS
-                         ? static_cast<int> (local)
-                         : -1;
-  info->local_num = gaspi_proc_local_num (&local) == GASPI_SUCCESS
-                        ? static_cast<int> (local)
-                        : -1;
   gaspi_uchar socket = 0;
   info->numa_socket = gaspi_numa_socket (&socket) == GASPI_SUCCESS
                           ? static_cast<int> (socket)
@@ -130,21 +111,13 @@ caf_gaspi_query_gaspi (caf_gaspi_gaspi_info *info)
 }
 
 int
-caf_gaspi_query_team (int *size, int *index)
+caf_gaspi_query_team (int *ranks, int capacity, int *size)
 {
-  if (size == nullptr || index == nullptr || !running ())
-    return 1;
-  *size = current_team->size ();
-  *index = current_team->index + 1;
-  return 0;
-}
-
-int
-caf_gaspi_query_team_ranks (int *ranks, int capacity)
-{
-  if (ranks == nullptr || !running () || capacity < current_team->size ())
+  if (ranks == nullptr || size == nullptr || !running ()
+      || capacity < current_team->size ())
     return 1;
   for (int *out = ranks; const gaspi_rank_t r : current_team->members)
     *out++ = static_cast<int> (r);
+  *size = current_team->size ();
   return 0;
 }
