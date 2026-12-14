@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Coindexed transfers larger than the communication buffers (sent and
 ! returned in parts): 40 MiB arrays, whole and strided.
 program large_transfer

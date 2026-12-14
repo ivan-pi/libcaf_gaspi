@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Allocation and deallocation of coarrays; local access only.
 program alloc_dealloc
   use iso_fortran_env, only: real64

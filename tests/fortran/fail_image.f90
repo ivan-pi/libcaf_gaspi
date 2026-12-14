@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! FAIL IMAGE on the last image: the others see it as failed in SYNC ALL,
 ! IMAGE_STATUS and FAILED_IMAGES, and continue (F2023 11.7.11, 16.9).
 program fail_image_test

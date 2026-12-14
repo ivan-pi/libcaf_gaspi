@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Run with NAGFORTRAN_NUM_IMAGES=1.
 program p
   use iso_fortran_env, only: team_type

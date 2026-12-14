@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Atomic adds that overflow one 32-bit atomic variable must not change
 ! the variable that shares its 64-bit word (libcaf_gaspi packs both into
 ! one GASPI atomic word), and repeated updates by many images must add up.

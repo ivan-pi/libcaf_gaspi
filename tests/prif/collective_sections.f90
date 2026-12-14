@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Collectives on noncontiguous arguments, through direct prif calls: the
 ! TYPE(*) argument reaches prif_cfi.c as a C descriptor whose byte
 ! strides become a gfortran descriptor (to_gfc).  Covers strided and

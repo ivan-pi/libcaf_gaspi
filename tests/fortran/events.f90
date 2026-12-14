@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! EVENT POST / EVENT WAIT / EVENT_QUERY: every image posts to image 1,
 ! which waits for all posts; UNTIL_COUNT=; counts seen by EVENT_QUERY.
 program events

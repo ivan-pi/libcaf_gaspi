@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Collectives on complex and character data, and CO_BROADCAST of a
 ! character and a derived type.
 program collectives_more_types

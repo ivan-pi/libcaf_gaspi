@@ -140,3 +140,8 @@ Note that libcaf_gaspi links against GPI-2, which is licensed under the
 GPL version 3 only, without such an exception. A program linked with
 libcaf_gaspi therefore also links GPI-2 and is subject to its license;
 for other terms, contact GPI-2's developers at Fraunhofer ITWM.
+
+The portable Fortran test programs (`tests/fortran`, `tests/prif`) and
+the compiler bug reproducers (`docs/compiler-issues/reproducers`) are
+under the BSD 3-Clause license (see the `LICENSE` file in each
+directory), so other coarray implementations can use them too.

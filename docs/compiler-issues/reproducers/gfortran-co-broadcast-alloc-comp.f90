@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Run with 2 or more images: d%v is not allocated on the receivers.
 program p
   implicit none

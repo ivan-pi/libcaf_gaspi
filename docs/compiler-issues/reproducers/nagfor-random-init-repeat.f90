@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 program p
   implicit none
   integer :: k

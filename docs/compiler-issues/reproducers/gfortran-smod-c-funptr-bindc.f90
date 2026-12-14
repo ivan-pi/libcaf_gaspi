@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 module m
   use, intrinsic :: iso_c_binding, only: c_funptr
   implicit none

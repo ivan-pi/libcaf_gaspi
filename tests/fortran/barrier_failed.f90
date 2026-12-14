@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! SYNC ALL with a failed image still synchronises the remaining images
 ! (F2023 11.7.11): no image leaves before every other remaining image
 ! has arrived, also when the failed image held messages that would have

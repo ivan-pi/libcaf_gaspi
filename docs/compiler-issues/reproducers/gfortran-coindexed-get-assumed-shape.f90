@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 program pr
   implicit none
   real, allocatable :: x(:)[:]

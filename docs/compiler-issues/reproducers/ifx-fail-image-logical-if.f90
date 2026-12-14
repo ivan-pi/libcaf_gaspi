@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! ifx -coarray -c: error #6343 (statement following the logical IF is invalid).
 ! Other compilers compile it; at run time image 2 fails and the others
 ! see STAT_FAILED_IMAGE at SYNC ALL.

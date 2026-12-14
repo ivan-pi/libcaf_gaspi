@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! RANDOM_INIT: seeds are the same or different on the images as
 ! IMAGE_DISTINCT requires, and REPEATABLE gives the same sequence again.
 program random_init_test

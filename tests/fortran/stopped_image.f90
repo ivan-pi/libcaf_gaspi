@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! An image that stops early: the others get STAT_STOPPED_IMAGE when they
 ! synchronise with it, and see it in IMAGE_STATUS and STOPPED_IMAGES.
 program stopped_image

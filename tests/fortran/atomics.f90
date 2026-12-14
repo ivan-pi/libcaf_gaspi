@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Atomic subroutines on integer and logical atomic variables, including
 ! two atomic variables sharing one 64-bit word.
 program atomics

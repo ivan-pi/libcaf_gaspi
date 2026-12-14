@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Coindexed access to components, including allocatable components of a
 ! derived-type coarray, and character data.
 program derived_type_access

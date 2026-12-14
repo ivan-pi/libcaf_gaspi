@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Collectives in a team with a failed image return STAT_FAILED_IMAGE on
 ! every surviving image instead of hanging (F2023 16.6).
 program collective_failed

@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Failed images in LOCK and coindexed array reads (F2023 11.7.10, 9.6):
 ! a lock held by a failed image is taken over by exactly one image, with
 ! STAT_UNLOCKED_FAILED_IMAGE, and an array read from a failed image with

@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! gfortran -fcoarray=lib -c: "size of variable 'caf_res' is too large"
 program p
   implicit none

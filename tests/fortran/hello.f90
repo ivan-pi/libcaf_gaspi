@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Every image reports itself; checks this_image/num_images and SYNC ALL.
 program hello
   implicit none

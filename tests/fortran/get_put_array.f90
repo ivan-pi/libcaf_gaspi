@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Coindexed array access: whole arrays, sections, strides, 2-D, and
 ! vector subscripts.
 program get_put_array

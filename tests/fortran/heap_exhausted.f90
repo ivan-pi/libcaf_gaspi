@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Allocation larger than the symmetric heap fails with STAT /= 0.
 program heap_exhausted
   use iso_fortran_env, only: int64

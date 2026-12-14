@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! MOVE_ALLOC hands a coarray to another variable without the library
 ! knowing; deallocating it later must not touch the variable it came
 ! from, which may have been allocated again since.

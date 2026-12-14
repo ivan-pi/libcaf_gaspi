@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! SYNC IMAGES: pairwise ordering in a ring, with all images, with (*),
 ! repeated many times, and with STAT=.
 program sync_images_test

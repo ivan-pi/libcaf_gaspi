@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! gfortran -fcoarray=lib -c: "Cannot find keyword named 'team_number'"
 program p
   implicit none

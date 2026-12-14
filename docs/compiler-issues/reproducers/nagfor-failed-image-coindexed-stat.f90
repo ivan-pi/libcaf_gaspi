@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Run with 2 or more images.
 program p
   use iso_fortran_env, only: stat_failed_image

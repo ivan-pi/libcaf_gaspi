@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! CRITICAL excludes the images of all teams (F2023 11.1.6): images in
 ! sibling teams must not execute the block at the same time.  Each
 ! image increments a counter on image 1 of the initial team inside the
