@@ -134,6 +134,13 @@ add_test(NAME hello.standalone COMMAND $<TARGET_FILE:hello>)
 set_tests_properties(hello.standalone PROPERTIES TIMEOUT 60
   PASS_REGULAR_EXPRESSION "Hello from image 1 of 1")
 
+# Build and run a program with the installed caf and cafrun.
+add_test(NAME install_check
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/install_check.sh ${PROJECT_BINARY_DIR}
+          ${GPI2_LIBDIR} ${CMAKE_CURRENT_SOURCE_DIR}/fortran/hello.f90)
+set_tests_properties(install_check PROPERTIES TIMEOUT 120 PROCESSORS 2
+  PASS_REGULAR_EXPRESSION "Hello from image 2 of 2")
+
 # The optional introspection module.
 if(TARGET caf_gaspi_info)
   caf_test(introspection GASPI_ONLY)

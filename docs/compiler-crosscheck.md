@@ -143,3 +143,29 @@ Besides the stopped-image regression above:
   and `co_broadcast_derived_type` do not compile with either ifx or NAG;
   ifx does not compile the failed-image tests (`fail image` after a
   logical IF, as above).
+
+## Applications
+
+Three coarray applications by Neil N. Carlson were built with gfortran
+16.2 (libcaf_gaspi and libcaf_shmem), ifx 2026.1 and nagfor 7.2 and run
+on one 8-core machine (2026-12-14):
+
+| Application | Runs | libcaf_gaspi | libcaf_shmem | ifx | nagfor |
+|---|---|---|---|---|---|
+| [coarray-collectives](https://github.com/nncarlson/coarray-collectives) c2d40a5 | `co_sum_scan` test, 1-5, 7, 8 images | PASS | PASS | PASS | PASS |
+| [coarray-halo-exchange](https://github.com/nncarlson/coarray-halo-exchange) 5343c4a | methods 1, 1a, 1b, 2, 3, 4 on `debug` and B0/B1 data, 1, 2, 4, 8 images | PASS | crash from 2 images | PASS | PASS |
+| [index-map](https://github.com/nncarlson/index-map) 5e46cb9, CAF backend | 6 tests, `assert`, 3 examples (`NZ = 33`, compared with the serial result), 1-5, 8 images | PASS except 3 test bugs | crash or hang from 2 images | same 3 test bugs | same 3 test bugs |
+
+The libcaf_shmem failures are
+[`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
+both applications read and write remote data as `box[i]%data(k)`, where
+`data` is a pointer component that points at local memory. The index-map
+test bugs (an owned off-process index in `localize` on 1 image; int8
+overflow in the rank-4 `collate` and `distribute` cases from 7 images)
+fail identically with all three compilers; an upstream issue is drafted
+but not filed.
+
+The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
+built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`
+named the GPI-2 library directory; fixed by
+`CMAKE_INSTALL_RPATH_USE_LINK_PATH`.
