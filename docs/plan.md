@@ -69,6 +69,20 @@ Living summary of the development plan. Decisions so far:
 | M7 | Failed and stopped images | done |
 | M8 | Performance of inter-node communication | in progress |
 
+## PRIF (libprif_gaspi)
+
+A PRIF 0.8 implementation on the same runtime; see [prif.md](prif.md).
+
+| | Scope | Status |
+|---|---|---|
+| P1 | `prif` module, start-up, termination, image queries, SYNC, collectives | done |
+| P2 | Coarray allocation, non-symmetric heap, queries, contiguous get / put | done |
+| P3 | Strided access, notify, events, atomics, locks, CRITICAL | done |
+| P4 | Teams, CO_REDUCE | done |
+| P5 | CTest (`-L prif`, Caffeine's suite), CI, documentation | done |
+| P0 | Split `src/` into a compiler-neutral core and the gfortran ABI | next |
+| P6 | Performance: zero-copy puts, list transfers, registration cache | later |
+
 ## M9 (optional): introspection module
 
 A small, non-portable Fortran module (`caf_gaspi_info`), built as a

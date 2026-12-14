@@ -3,7 +3,8 @@
 # build-test: pull requests (each update of a PR), pushes to main and on
 #   demand.  gfortran/g++ 16 from the
 #   ubuntu-toolchain-r/test PPA, GPI-2 with the TCP device (cached), the
-#   unit tests against libcaf_gaspi and libcaf_shmem, and the pre-commit
+#   unit tests against libcaf_gaspi and libcaf_shmem, libprif_gaspi with
+#   the PRIF tests and Caffeine's PRIF test suite, and the pre-commit
 #   hooks (clang-format, clang-tidy).
 # gcc-trunk: weekly and on demand.  Builds GCC master and runs the unit
 #   tests, to catch changes to the coarray ABI early.  Allowed to fail.
@@ -55,7 +56,8 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_C_COMPILER=gcc-16 \
             -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_Fortran_COMPILER=gfortran-16 \
-            -DGPI2_ROOT=$GPI2_ROOT -DCAF_GASPI_WERROR=ON
+            -DGPI2_ROOT=$GPI2_ROOT -DCAF_GASPI_WERROR=ON \
+            -DCAF_GASPI_PRIF=ON -DCAF_PRIF_CAFFEINE_TESTS=ON
 
       - name: Build
         run: cmake --build build -j4
