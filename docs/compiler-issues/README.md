@@ -47,6 +47,7 @@ A FAIL comment is one of:
 - [Nested submodule loses BIND(C) of C_FUNPTR read from the parent's .smod](gfortran-smod-c-funptr-bindc.md)
 - [libcaf_shmem: CO_REDUCE with a COMPLEX operation gives a wrong result](gfortran-shmem-co-reduce-complex.md)
 - [libcaf_shmem, OpenCoarrays: an image that reached END PROGRAM does not count as stopped](gfortran-shmem-end-program-stopped-image.md)
+- [libcaf_shmem: crashes at start-up when its shared heap cannot be mapped](gfortran-shmem-mmap-failed.md)
 - [libcaf_shmem: coindexed access through a pointer component crashes](gfortran-shmem-pointer-component.md)
 - [ISO_FORTRAN_ENV has no STAT_UNLOCKED_FAILED_IMAGE](gfortran-stat-unlocked-failed-image.md)
 

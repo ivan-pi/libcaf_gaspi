@@ -233,8 +233,9 @@ On grids much coarser than intended (24x8x24) the solution becomes NaN
 after a few steps and the time loop never ends, since `t > tend` is
 never true for NaN. NAG cannot compile it
 ([`compiler-issues/nagfor-coarray-component-scalar-assign.md`](compiler-issues/nagfor-coarray-component-scalar-assign.md)).
-Under `ulimit -v 2G`, libcaf_shmem crashes at start-up (it reserves its
-shared heap up front) and ifx (Intel MPI) hangs; libcaf_gaspi runs.
+Under `ulimit -v 2G`, libcaf_shmem crashes at start-up
+([`compiler-issues/gfortran-shmem-mmap-failed.md`](compiler-issues/gfortran-shmem-mmap-failed.md))
+and ifx (Intel MPI) hangs; libcaf_gaspi runs.
 
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`
