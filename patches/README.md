@@ -24,3 +24,6 @@ builds.
   The patch frees the completion after copying it, and sets the `sender`
   field before the completion is published instead of after.  Still
   present on GPI-2 master; to be proposed upstream.
+
+These patches modify GPI-2 and, like GPI-2, are licensed under the GNU
+GPL version 3 only (without the GCC Runtime Library Exception).
