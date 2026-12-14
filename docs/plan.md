@@ -104,7 +104,7 @@ current team.
 | `caf_substrate()` | all | e.g. `libcaf_gaspi 0.1.0, GASPI 17.1 via GPI-2 1.8.0 (TCP)` |
 | `caf_host_name([image])` | GPI-2 | host of an image, from the machine file |
 | `caf_node_images()` | GPI-2 | images on this image's host, increasing |
-| `call caf_heap_usage([size] [, in_use] [, high_water])` | libcaf_gaspi | symmetric heap, bytes (`int64`) |
+| `call caf_heap_usage([size] [, in_use] [, peak])` | libcaf_gaspi | symmetric heap, bytes (`int64`) |
 
 Can be added on request: separate version strings, GASPI limits
 (segments, queues, notifications, transfer sizes), the NUMA socket

@@ -1,5 +1,5 @@
 ! The caf_gaspi_info module (docs/plan.md, M9): the substrate line;
-! symmetric heap size, bytes in use and high-water mark around
+! symmetric heap size, bytes in use and peak usage around
 ! ALLOCATE/DEALLOCATE and END TEAM; host names and node-local images, in
 ! the initial team and inside CHANGE TEAM.  All images run on one host
 ! here (cafrun).
@@ -12,7 +12,7 @@ program introspection
   character(len=256) :: host_of[*]
   integer, allocatable :: node(:)
   integer :: me, n, i, m, p
-  integer(int64) :: heap0, used0, used1, used2, hw, k
+  integer(int64) :: heap0, used0, used1, used2, top, k
   real(8), allocatable :: a(:)[:], b(:)[:]
 
   me = this_image()
@@ -29,14 +29,14 @@ program introspection
   if (s(len(s):) /= ')') error stop 5
 
   ! Memory.  host_of is in the heap already.
-  call caf_heap_usage(size=heap0, in_use=used0, high_water=hw)
+  call caf_heap_usage(size=heap0, in_use=used0, peak=top)
   if (heap0 <= 0) error stop 20
   if (used0 < 256 .or. used0 > heap0) error stop 21
-  if (hw < used0) error stop 22
+  if (top < used0) error stop 22
   allocate (a(100000)[*])
   used1 = in_use()
   if (used1 < used0 + 800000) error stop 23
-  if (high_water() < used1) error stop 24
+  if (peak() < used1) error stop 24
   allocate (b(10)[*])
   used2 = in_use()
   if (used2 <= used1) error stop 25
@@ -44,15 +44,15 @@ program introspection
   if (in_use() /= used2 - (used1 - used0)) error stop 26
   deallocate (b)
   if (in_use() /= used0) error stop 27
-  hw = high_water()
-  if (hw < used2 .or. hw > heap0) error stop 28
+  top = peak()
+  if (top < used2 .or. top > heap0) error stop 28
   ! Allocation is collective: the same numbers on every image.
   k = used2
   call co_max (k)
   if (k /= used2) error stop 29
-  k = hw
+  k = top
   call co_min (k)
-  if (k /= hw) error stop 30
+  if (k /= top) error stop 30
   call caf_heap_usage(size=k)
   if (k /= heap0) error stop 31
 
@@ -94,8 +94,8 @@ contains
     call caf_heap_usage(in_use=in_use)
   end function in_use
 
-  integer(int64) function high_water()
-    call caf_heap_usage(high_water=high_water)
-  end function high_water
+  integer(int64) function peak()
+    call caf_heap_usage(peak=peak)
+  end function peak
 
 end program introspection

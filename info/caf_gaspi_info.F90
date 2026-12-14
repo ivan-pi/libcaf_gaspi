@@ -19,7 +19,7 @@ module caf_gaspi_info
 
   ! The C structures of include/caf_gaspi_query.h.
   type, bind(c) :: heap_info
-    integer(c_int64_t) :: size, in_use, high_water
+    integer(c_int64_t) :: size, in_use, peak
   end type heap_info
 
   type, bind(c) :: gaspi_info
@@ -127,14 +127,14 @@ contains
   ! [libcaf_gaspi] This image's symmetric heap in bytes: its SIZE
   ! (CAF_GASPI_HEAP_SIZE), the bytes IN_USE by coarrays (rounded up to
   ! 64-byte alignment; the same on all images, as coarray allocation is
-  ! collective) and the HIGH_WATER mark of IN_USE since start-up.
-  subroutine caf_heap_usage(size, in_use, high_water)
-    integer(int64), intent(out), optional :: size, in_use, high_water
+  ! collective) and the PEAK (largest) IN_USE since start-up.
+  subroutine caf_heap_usage(size, in_use, peak)
+    integer(int64), intent(out), optional :: size, in_use, peak
     type(heap_info) :: info
     if (query_heap(info) /= 0) call fail('the coarray runtime is not running')
     if (present(size)) size = info%size
     if (present(in_use)) in_use = info%in_use
-    if (present(high_water)) high_water = info%high_water
+    if (present(peak)) peak = info%peak
   end subroutine caf_heap_usage
 
 end module caf_gaspi_info

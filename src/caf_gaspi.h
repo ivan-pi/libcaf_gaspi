@@ -426,7 +426,7 @@ struct heap_usage
 {
   std::size_t size;
   std::size_t in_use;
-  std::size_t high_water;
+  std::size_t peak;
 };
 [[nodiscard]] heap_usage heap_stats ();
 /* Base address of this image's heap (heap.cc).  */
