@@ -1,12 +1,15 @@
 ! SPDX-License-Identifier: BSD-3-Clause
-! CO_REDUCE with complex and integer(16) operations.  A COMPLEX or
+! CO_REDUCE with complex and 128-bit integer operations.  A COMPLEX or
 ! INTEGER(16) function result is returned in registers like the C type of
 ! the same kind, not through a pointer, so the library has to call the
 ! operation with the matching C signature.
 program co_reduce_types
   use iso_fortran_env, only: real32, real64
   implicit none
-  integer, parameter :: i16 = selected_int_kind(30)
+  ! 128-bit integers where the compiler has them (gfortran, flang); ifx
+  ! and nagfor have none, so they test the widest kind they have instead.
+  integer, parameter :: i16 = merge(selected_int_kind(30), selected_int_kind(18), &
+                                    selected_int_kind(30) > 0)
   complex(real32) :: c4(2), e4(2)
   complex(real64) :: c8, e8, v8
   integer(i16) :: k, ek
@@ -39,9 +42,9 @@ program co_reduce_types
   end do
   if (me == n .and. v8 /= e8) error stop 3
 
-  k = 2_i16**70 * me + me
+  k = (2_i16**(digits(k) - 8) + 1) * me
   call co_reduce (k, add16)
-  ek = (2_i16**70 + 1) * (n * (n + 1) / 2)
+  ek = (2_i16**(digits(k) - 8) + 1) * (n * (n + 1) / 2)
   if (k /= ek) error stop 4
 
 contains
