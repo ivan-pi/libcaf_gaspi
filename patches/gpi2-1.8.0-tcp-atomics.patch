@@ -1,0 +1,67 @@
+diff --git a/src/devices/tcp/tcp_device.c b/src/devices/tcp/tcp_device.c
+index 2b7b739..fbdfec9 100644
+--- a/src/devices/tcp/tcp_device.c
++++ b/src/devices/tcp/tcp_device.c
+@@ -839,19 +839,22 @@ _tcp_dev_process_recv_data (tcp_dev_conn_state_t * estate)
+           uint64_t *ptr = (uint64_t *) estate->wr_buff.remote_addr;
+           uint64_t *dest = (uint64_t *) estate->wr_buff.local_addr;
+ 
+-          /* return old value */
+-          *dest = *ptr;
+-
++          /* Return the old value.  The application may write the
++             other bytes of the word at the same time, so update it
++             with real atomic instructions.  */
+           if (estate->wr_buff.opcode == POST_ATOMIC_CMP_AND_SWP)
+           {
+-            if (*ptr == estate->wr_buff.compare_add)
+-            {
+-              *ptr = estate->wr_buff.swap;
+-            }
++            uint64_t expected = estate->wr_buff.compare_add;
++            (void) __atomic_compare_exchange_n (ptr, &expected,
++                                                estate->wr_buff.swap, 0,
++                                                __ATOMIC_SEQ_CST,
++                                                __ATOMIC_SEQ_CST);
++            *dest = expected;
+           }
+           else if (estate->wr_buff.opcode == POST_ATOMIC_FETCH_AND_ADD)
+           {
+-            *ptr += estate->wr_buff.compare_add;
++            *dest = __atomic_fetch_add (ptr, estate->wr_buff.compare_add,
++                                        __ATOMIC_SEQ_CST);
+           }
+ 
+           if (_tcp_dev_post_wc (estate->wr_buff.wr_id,
+@@ -1000,20 +1003,22 @@ _tcp_dev_process_recv_data (tcp_dev_conn_state_t * estate)
+ 
+           uint64_t *ptr = (uint64_t *) estate->wr_buff.remote_addr;
+ 
++          /* As above: real atomics, since the target process may
++             write the rest of the word concurrently.  */
+           if (estate->wr_buff.opcode == REQUEST_ATOMIC_CMP_AND_SWP)
+           {
+-        const uint64_t old = *ptr;
+-
+-        if (*ptr == estate->wr_buff.compare_add)
+-        {
+-          *ptr = estate->wr_buff.swap;
+-        }
+-        wr.compare_add = old;
++            uint64_t expected = estate->wr_buff.compare_add;
++            (void) __atomic_compare_exchange_n (ptr, &expected,
++                                                estate->wr_buff.swap, 0,
++                                                __ATOMIC_SEQ_CST,
++                                                __ATOMIC_SEQ_CST);
++            wr.compare_add = expected;
+           }
+           else if (estate->wr_buff.opcode == REQUEST_ATOMIC_FETCH_AND_ADD)
+           {
+-            wr.compare_add = *ptr;
+-            *ptr += estate->wr_buff.compare_add;
++            wr.compare_add = __atomic_fetch_add (ptr,
++                                                 estate->wr_buff.compare_add,
++                                                 __ATOMIC_SEQ_CST);
+           }
+ 
+           list_insert (&delayedList, &wr);;

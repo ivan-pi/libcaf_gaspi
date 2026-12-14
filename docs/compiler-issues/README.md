@@ -37,13 +37,17 @@ A FAIL comment is one of:
 - [Let the coarray library use one-sided RMA for simple coindexed accesses](gfortran-direct-rma-proposal.md)
 - [The library gets no descriptor at END TEAM or MOVE_ALLOC](gfortran-end-team-descriptor.md)
 - [MODULE PROCEDURE rejects a dummy procedure whose interface is BIND(C)](gfortran-modproc-bindc-dummy.md)
-- [`NUM_IMAGES (TEAM_NUMBER=n)` is rejected](gfortran-num-images-team-number-keyword.md)
+- [The TEAM= and TEAM_NUMBER= keywords of NUM_IMAGES and IMAGE_INDEX are rejected](gfortran-num-images-team-number-keyword.md)
+- [A coindexed write through the second pointer component of a coarray is lost or crashes](gfortran-pointer-component-put.md)
 - [Nested submodule loses BIND(C) of C_FUNPTR read from the parent's .smod](gfortran-smod-c-funptr-bindc.md)
+- [libcaf_shmem: CO_REDUCE with a COMPLEX operation gives a wrong result](gfortran-shmem-co-reduce-complex.md)
 - [ISO_FORTRAN_ENV has no STAT_UNLOCKED_FAILED_IMAGE](gfortran-stat-unlocked-failed-image.md)
 
 ## Intel ifx 2026.1
 
 - [CO_MAX and CO_MIN leave a character argument unchanged](ifx-co-max-character.md)
+- [CO_REDUCE with a COMPLEX operation gives a wrong result](ifx-co-reduce-complex.md)
+- [CO_REDUCE on INTEGER(INT64) combines only the low 32 bits](ifx-co-reduce-int64.md)
 - [`FAIL IMAGE` after a logical IF is rejected](ifx-fail-image-logical-if.md)
 - [LOCK of a lock held by a failed image gives the wrong STAT](ifx-lock-failed-holder.md)
 
@@ -75,5 +79,10 @@ Seen in GCC 16.2's coarray testsuite, unverified beyond the failing check:
   `get_with_fn_parameter.f90` and `coarray_40.f90`; bad generated C for
   `image_status_2.f08`, `lib_realloc_1.f90`, `pr85510.f90`,
   `registering_1.f90` and `coarray_allocate_4.f08`.
+- NAG, in the coarray test programs adapted from OpenSHMEM, BSP and MPI
+  RMA tests (2026-12-14): `hash_table` (SIGBUS), `npb_mg` and `alltoall`
+  (SIGSEGV) crash with one image; `coarray_alloc` fails a check with 2
+  and 4 images; `stopped_image` hangs with 4 images. All pass with
+  gfortran + libcaf_gaspi and with ifx.
 - ifx and NAG both reject `LCOBOUND(b%a%i)` in `subobject_1.f90`,
   although F2023 5.4.7 p6 makes `b%a%i` a coarray.
