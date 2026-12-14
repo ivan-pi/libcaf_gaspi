@@ -29,6 +29,9 @@ library, GPI-2 version and network, and symmetric heap usage. Next is the
 performance of inter-node communication (M8); see the
 [project plan](docs/plan.md).
 
+**Disclaimer:** the code and documentation in this repository were
+generated using [Claude](https://www.anthropic.com/claude) (Anthropic).
+
 ## Requirements
 
 - gfortran >= 16, and a C++20 compiler for the library (tested with
