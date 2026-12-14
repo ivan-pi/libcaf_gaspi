@@ -1,7 +1,4 @@
 ! SPDX-License-Identifier: BSD-3-Clause
-! Original code: a minimal program written to show the bug found by
-! prk_stencil_pointer.f90 (itself a rewrite of PRK SHMEM/Stencil/stencil.c, BSD-3-Clause);
-! no code was copied from the upstream test.
 ! A coindexed write through a pointer component of a derived-type coarray.
 ! Expected: image 1 prints "PASS"; b holds 2.5 and a is unchanged.
 program ptrcomp

@@ -3,8 +3,6 @@
 ! INTEGER(16) function result is returned in registers like the C type of
 ! the same kind, not through a pointer, so the library has to call the
 ! operation with the matching C signature.
-! Original code, written after the failure of cray_reductions_complex.f90
-! (a rewrite of tests-cray smaf/shmem_prod_to_all_*.F90, BSD-3-Clause).
 program co_reduce_types
   use iso_fortran_env, only: real32, real64
   implicit none

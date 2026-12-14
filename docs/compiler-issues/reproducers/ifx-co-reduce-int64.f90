@@ -1,7 +1,4 @@
 ! SPDX-License-Identifier: BSD-3-Clause
-! Original code: a minimal program written to show the bug found by
-! cray_reductions_int16_int64.f90 (itself a rewrite of tests-cray smaf/shmem_*_to_all_*.F90, BSD-3-Clause);
-! no code was copied from the upstream test.
 ! Run with 2 or more images.  CO_REDUCE on integer(int64) must combine
 ! all 64 bits; ifx combines the low 32 bits only.
 program p

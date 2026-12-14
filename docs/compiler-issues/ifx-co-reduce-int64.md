@@ -1,7 +1,7 @@
 # ifx: CO_REDUCE on INTEGER(INT64) combines only the low 32 bits
 
 - **Affects:** Intel ifx 2026.1.0 (`-coarray=shared`), at `-O0` and `-O2`
-- **Found by:** `cray_reductions_int16_int64.f90`, a coarray rewrite of `smaf/shmem_{and,or,xor}_to_all_{all,even}.F90` from [tests-cray](https://github.com/openshmem-org/tests-cray) (commit fca777b, BSD-3-Clause, Copyright Cray Inc.), one of the coarray test programs adapted from OpenSHMEM, BSP and MPI RMA tests and parallel kernels (2026-12-14): its `iand`, `ior` and
+- **Found by:** a local coarray test program, `cray_reductions_int16_int64.f90` (2026-12-14): its `iand`, `ior` and
   `ieor` reductions on 64-bit values fail, the product of small values
   passes
 - **Upstream:** not reported yet

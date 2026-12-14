@@ -4,9 +4,6 @@
 ! in one half of a 64-bit GASPI atomic word; GPI-2's TCP device updated
 ! that word with plain loads and stores, so a write to the other half
 ! between them was lost (patches/gpi2-1.8.0-tcp-atomics.patch).
-! Original code, written after the failure of adjacent_amo.f90 (a rewrite
-! of jeffhammond/oshmpi tests/thirdparty/adjacent_32bit_amo.c, BSD-3-Clause);
-! no code was copied from the upstream test.
 program atomic_neighbour
   use, intrinsic :: iso_fortran_env, only: ak => atomic_int_kind
   implicit none

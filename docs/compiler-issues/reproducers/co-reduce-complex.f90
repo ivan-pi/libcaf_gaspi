@@ -1,7 +1,4 @@
 ! SPDX-License-Identifier: BSD-3-Clause
-! Original code: a minimal program written to show the bug found by
-! cray_reductions_complex.f90 (itself a rewrite of tests-cray smaf/shmem_prod_to_all_*.F90, BSD-3-Clause);
-! no code was copied from the upstream test.
 ! Run with 2 or more images.  CO_REDUCE with a complex operation.
 program p
   use iso_fortran_env, only: real64

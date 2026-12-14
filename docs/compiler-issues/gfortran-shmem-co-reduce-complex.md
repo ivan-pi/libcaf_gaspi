@@ -2,7 +2,7 @@
 
 - **Affects:** GCC 16.2 `libcaf_shmem` (libgfortran/caf/shmem); libcaf_gaspi
   until 2026-12-14 (it copied the same dispatch)
-- **Found by:** `cray_reductions_complex.f90`, a coarray rewrite of `smaf/shmem_{sum,prod,...}_to_all_{all,even}.F90` from [tests-cray](https://github.com/openshmem-org/tests-cray) (commit fca777b, BSD-3-Clause, Copyright Cray Inc.), one of the coarray test programs adapted from OpenSHMEM, BSP and MPI RMA tests and parallel kernels (2026-12-14)
+- **Found by:** a local coarray test program, `cray_reductions_complex.f90` (2026-12-14)
 - **Upstream:** not filed yet
 - **Reproducer:** [`reproducers/co-reduce-complex.f90`](reproducers/co-reduce-complex.f90)
 - **Regression test:** `tests/fortran/co_reduce_types.f90`

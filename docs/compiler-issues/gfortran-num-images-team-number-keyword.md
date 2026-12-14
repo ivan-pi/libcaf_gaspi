@@ -1,7 +1,7 @@
 # gfortran: the TEAM= and TEAM_NUMBER= keywords of NUM_IMAGES and IMAGE_INDEX are rejected
 
 - **Affects:** gfortran 16.2
-- **Found by:** `tests/fortran/teams.f90`; the other keywords by `teams_advanced.f90`, a coarray rewrite of `tests/team.c` from [pmodels/oshmpi](https://github.com/pmodels/oshmpi) (commit ee5cf11, BSD-3-Clause, Copyright UChicago Argonne, LLC), one of the coarray test programs adapted from OpenSHMEM, BSP and MPI RMA tests and parallel kernels (2026-12-14)
+- **Found by:** `tests/fortran/teams.f90`; the other keywords by a local coarray test program, `teams_advanced.f90` (2026-12-14)
 - **Upstream:** not filed yet
 - **Reproducers:** [`reproducers/gfortran-num-images-team-number-keyword.f90`](reproducers/gfortran-num-images-team-number-keyword.f90), [`reproducers/gfortran-team-keywords.f90`](reproducers/gfortran-team-keywords.f90)
 

@@ -1,7 +1,7 @@
 # gfortran: a coindexed write through the second pointer component of a coarray is lost or crashes
 
 - **Affects:** gfortran 16.2 with `-fcoarray=lib` (any library)
-- **Found by:** `prk_stencil_pointer.f90`, a coarray rewrite of `SHMEM/Stencil/stencil.c` from the [Parallel Research Kernels](https://github.com/ParRes/Kernels) (commit 45bb3ee, BSD-3-Clause, Copyright Intel Corporation), one of the coarray test programs adapted from OpenSHMEM, BSP and MPI RMA tests and parallel kernels (2026-12-14)
+- **Found by:** a local coarray test program, `prk_stencil_pointer.f90` (2026-12-14)
 - **Upstream:** not filed yet
 - **Reproducer:** [`reproducers/gfortran-pointer-component-put.f90`](reproducers/gfortran-pointer-component-put.f90)
 

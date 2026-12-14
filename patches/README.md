@@ -23,10 +23,7 @@ builds.
   part of the same 64-bit word between the load and the store is lost.
   libcaf_gaspi keeps a 4-byte Fortran atomic variable in one half of
   such a word, so a plain assignment to the variable next to it can be
-  undone by a remote `ATOMIC_ADD` (found by `adjacent_amo.f90`, a coarray rewrite of
-  `tests/thirdparty/adjacent_32bit_amo.c` from
-  [jeffhammond/oshmpi](https://github.com/jeffhammond/oshmpi), commit
-  31dd851, BSD-3-Clause; with 2 images:
+  undone by a remote `ATOMIC_ADD` (found by a coarray test with 2 images:
   `two(1)[1] = v` on image 1 while image 2 runs `ATOMIC_ADD
   (two(2)[1], 1)`).  The patch uses `__atomic_fetch_add` and
   `__atomic_compare_exchange_n` for both the local and the remote

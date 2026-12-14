@@ -79,8 +79,7 @@ Seen in GCC 16.2's coarray testsuite, unverified beyond the failing check:
   `get_with_fn_parameter.f90` and `coarray_40.f90`; bad generated C for
   `image_status_2.f08`, `lib_realloc_1.f90`, `pr85510.f90`,
   `registering_1.f90` and `coarray_allocate_4.f08`.
-- NAG, in the coarray test programs adapted from OpenSHMEM, BSP and MPI
-  RMA tests (2026-12-14): `hash_table` (SIGBUS), `npb_mg` and `alltoall`
+- NAG, in local coarray test programs (2026-12-14): `hash_table` (SIGBUS), `npb_mg` and `alltoall`
   (SIGSEGV) crash with one image; `coarray_alloc` fails a check with 2
   and 4 images; `stopped_image` hangs with 4 images. All pass with
   gfortran + libcaf_gaspi and with ifx.

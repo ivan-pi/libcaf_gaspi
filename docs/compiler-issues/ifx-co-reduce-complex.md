@@ -1,7 +1,7 @@
 # ifx: CO_REDUCE with a COMPLEX operation gives a wrong result
 
 - **Affects:** Intel ifx 2026.1.0 (`-coarray=shared`)
-- **Found by:** `cray_reductions_complex.f90`, a coarray rewrite of `smaf/shmem_{sum,prod,...}_to_all_{all,even}.F90` from [tests-cray](https://github.com/openshmem-org/tests-cray) (commit fca777b, BSD-3-Clause, Copyright Cray Inc.), one of the coarray test programs adapted from OpenSHMEM, BSP and MPI RMA tests and parallel kernels (2026-12-14)
+- **Found by:** a local coarray test program, `cray_reductions_complex.f90` (2026-12-14)
 - **Upstream:** not reported yet
 - **Reproducer:** [`reproducers/co-reduce-complex.f90`](reproducers/co-reduce-complex.f90)
 

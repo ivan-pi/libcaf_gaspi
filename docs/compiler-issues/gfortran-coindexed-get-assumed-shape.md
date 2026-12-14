@@ -18,7 +18,7 @@ We found this while running the EPCC cafbench micro-benchmarks. Their
 declared `dimension(:), codimension[*]`. The program crashed under both
 libcaf_shmem and libcaf_gaspi.
 
-`npb_mg.f90`, a coarray port of `Fortran/MG/mg.f` from [openshmem-npbs](https://github.com/openshmem-org/openshmem-npbs) (commit 0028e8d, BSD-3-Clause, Copyright University of Houston System and Oak Ridge National Laboratory; the benchmark is NASA's NPB MG), one of the coarray test programs adapted from OpenSHMEM, BSP and MPI RMA tests and parallel kernels (2026-12-14), hits it too: its halo exchange reads
+A local multigrid test program, `npb_mg.f90` (2026-12-14), hits it too: its halo exchange reads
 `xs(k)[i, j, l]%a(...)` from a dummy `type(grid3) :: xs(:)[pg(1), pg(2), *]`
 and crashes in `_caf_accessor_main_xs_1` with libcaf_gaspi and
 libcaf_shmem on any number of images. With the dummy declared
