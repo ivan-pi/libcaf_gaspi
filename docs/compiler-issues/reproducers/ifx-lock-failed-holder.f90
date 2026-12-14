@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Run with 2 images: LOCK of a lock held by a failed image must give
 ! STAT_UNLOCKED_FAILED_IMAGE (F2023 11.7.10).
 program p

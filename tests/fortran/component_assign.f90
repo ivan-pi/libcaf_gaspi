@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Allocating an allocatable component of a derived-type coarray by
 ! intrinsic assignment is local to the image, with a size of its own:
 ! later coarrays must still be at the same place on every image, and

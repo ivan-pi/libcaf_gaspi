@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Atomic subroutines, EVENT POST and LOCK on a
 ! variable held by a failed image give STAT_FAILED_IMAGE (F2023 16.5,
 ! 11.7.10) instead of ending the program.

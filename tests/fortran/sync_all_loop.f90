@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Many consecutive SYNC ALL statements, with and without STAT=.
 program sync_all_loop
   implicit none

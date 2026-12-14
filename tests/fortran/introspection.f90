@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
 ! The caf_gaspi_info module (docs/plan.md, M9): the substrate line;
 ! symmetric heap size, bytes in use and peak usage around
 ! ALLOCATE/DEALLOCATE and END TEAM; host names and node-local images, in

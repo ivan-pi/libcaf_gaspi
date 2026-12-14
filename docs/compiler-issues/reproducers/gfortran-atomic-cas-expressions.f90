@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Run with 2 images. Crashes at run time with gfortran 16.2
 ! (libcaf_shmem, libcaf_gaspi, OpenCoarrays). COMPARE and NEW are
 ! converted to ATOMIC_INT_KIND so the program is valid for every compiler.

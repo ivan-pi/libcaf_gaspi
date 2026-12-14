@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! An image that dies without warning (kill -9): the others detect it
 ! while waiting in SYNC ALL and report STAT_FAILED_IMAGE.
 program killed_image

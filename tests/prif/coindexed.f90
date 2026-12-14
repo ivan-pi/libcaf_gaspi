@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Coindexed reads and writes of a scalar and an array element (compiled
 ! to prif_get / prif_put by LFortran --coarray=true).
 program p2

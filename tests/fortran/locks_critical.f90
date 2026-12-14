@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! LOCK/UNLOCK and CRITICAL: mutual exclusion of read-modify-write
 ! sequences on image 1, ACQUIRED_LOCK= and the STAT= error codes.
 program locks_critical

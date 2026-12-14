@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! gfortran -fcoarray=lib -c: internal compiler error in gimplify_var_or_parm_decl
 program p
   implicit none

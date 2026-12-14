@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Run with NAGFORTRAN_NUM_IMAGES=1: nagfor stops with
 ! "GET_TEAM is not available in single image mode".
 program p

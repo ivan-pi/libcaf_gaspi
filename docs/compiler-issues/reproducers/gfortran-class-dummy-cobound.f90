@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Run with 1 or more images. Coindexed read x[n] of a scalar class(t)
 ! coarray dummy uses a wrong (often uninitialised) image index.
 ! Expected output: x[n]%i = n.

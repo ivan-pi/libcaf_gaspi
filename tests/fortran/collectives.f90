@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! CO_SUM, CO_MIN, CO_MAX, CO_BROADCAST and CO_REDUCE on integer and
 ! real scalars and arrays, strided sections, RESULT_IMAGE= and STAT=.
 ! The reduction operations live in a module: internal procedures passed

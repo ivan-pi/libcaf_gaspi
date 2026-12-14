@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Coindexed access to allocatable coarrays and transfers between two
 ! remote images.
 program alloc_coarray_access

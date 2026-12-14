@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! ERROR STOP on the last image while the others wait in SYNC ALL:
 ! the whole run ends with the error stop code.
 program error_stop_test

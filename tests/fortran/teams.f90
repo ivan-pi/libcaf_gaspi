@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Teams (F2023 11.7.9, 11.1.5, 11.7.8, 16.9): odd/even teams as in the
 ! standard's FORM TEAM note, NEW_INDEX=, image indices, NUM_IMAGES and
 ! THIS_IMAGE with TEAM/TEAM_NUMBER, GET_TEAM, TEAM_NUMBER, SYNC ALL,

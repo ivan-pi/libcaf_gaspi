@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Coindexed reads and writes with STAT= to a failed image give
 ! STAT_FAILED_IMAGE (F2023 9.6).  The data of a stopped image remain
 ! available (5.3.7, NOTE 2): accesses to it succeed, with STAT zero.

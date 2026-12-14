@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! LOCK / UNLOCK, CRITICAL and put with NOTIFY through direct prif calls
 ! (no compiler lowers these to PRIF yet).  Every image increments a
 ! counter on image 1 under a lock and under CRITICAL, then sends its

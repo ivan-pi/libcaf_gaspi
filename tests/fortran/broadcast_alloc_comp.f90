@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! CO_BROADCAST of a derived type with an allocatable component.
 ! gfortran 16 broadcasts the component into each receiver's existing
 ! storage, so this works when every image has it allocated with the same

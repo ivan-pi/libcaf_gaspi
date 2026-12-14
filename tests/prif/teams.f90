@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! FORM TEAM / CHANGE TEAM / END TEAM with a coarray from the initial
 ! team (compiled to PRIF by LFortran --coarray=true).
 program p4

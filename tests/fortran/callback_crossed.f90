@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Two images read from each other with an allocatable vector subscript
 ! at the same time.  gfortran fetches such a subscript from the reading
 ! image inside the accessor (a callback); while each image serves the

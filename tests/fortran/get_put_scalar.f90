@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Coindexed reads and writes of scalars of several types.
 program get_put_scalar
   use iso_fortran_env, only: real64

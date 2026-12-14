@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! prif_get and prif_put on an image that has stopped succeed, with STAT
 ! zero: its data remain available until all images have terminated
 ! (F2023 5.3.7, NOTE 2).  The last image stops; the others read its

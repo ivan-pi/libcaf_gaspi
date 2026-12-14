@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Atomics, EVENT POST, LOCK and CRITICAL with a failed image, through
 ! direct prif calls.  The last image takes a lock on image 1 and enters
 ! CRITICAL, then fails.  The others then expect PRIF_STAT_FAILED_IMAGE

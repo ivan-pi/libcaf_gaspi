@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! nagfor -coarray -c: Panic: evcoindexed with bad N_COINDEXED parent
 program p
   implicit none
