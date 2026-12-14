@@ -18,7 +18,6 @@ document; this page records what is built.
 | `src/prif/prif_teams_s.F90` | FORM / CHANGE / END TEAM, GET_TEAM, TEAM_NUMBER, SYNC TEAM |
 | `src/prif/prif_runtime.cc` | Non-symmetric heap, address translation, staged one-sided transfers, atomics, lock words |
 | `src/prif/prif_cfi.c` | Reads the compiler's `CFI_cdesc_t` for TYPE(*) collective arguments; built against that compiler's `ISO_Fortran_binding.h` |
-| `src/prif/libcaf_compat.cc` | Stand-in for libgfortran's FLUSH, so the library does not need libgfortran |
 
 The runtime (`src/`) is built once as an object library and linked into
 both libraries. Until its gfortran entry points move into a front end of

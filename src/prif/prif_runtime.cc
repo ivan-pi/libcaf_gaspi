@@ -41,15 +41,16 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
    block on source completion and gets until the data has arrived.  */
 
 #include "../caf_gaspi.h"
+#include "../first_fit.h"
 
 #include <GASPI_Ext.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <iterator>
-#include <map>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace caf_gaspi
@@ -58,13 +59,8 @@ namespace caf_gaspi
 namespace
 {
 
-constexpr gaspi_segment_id_t local_heap_segment = 5;
-constexpr gaspi_segment_id_t staging_segment = 6;
 constexpr std::size_t staging_size = std::size_t{ 4 } << 20;
 constexpr std::size_t local_heap_alignment = 64;
-
-/* Default size of the symmetric heap, as in init.cc.  */
-constexpr std::size_t default_heap_size = std::size_t{ 256 } << 20;
 
 struct segment_bases
 {
@@ -74,18 +70,17 @@ struct segment_bases
 
 /* Base addresses of both heaps on every image, by rank.  */
 std::vector<segment_bases> bases;
-std::size_t heap_bytes = 0;
+std::size_t symmetric_bytes = 0;
 std::size_t local_bytes = 0;
 char *local_base = nullptr;
 char *staging = nullptr;
 
-/* The non-symmetric heap: first fit over free blocks, coalesced.
-   prif_allocate may be called from several threads.  */
+/* The non-symmetric heap.  prif_allocate may be called from several
+   threads.  */
 std::mutex local_mutex;
+first_fit local_blocks;
 /* One transfer at a time through the staging segment.  */
 std::mutex staging_mutex;
-std::map<std::size_t, std::size_t> local_free; /* Offset -> size.  */
-std::map<std::size_t, std::size_t> local_used;
 
 /* Where ADDR on RANK lives, as (segment, offset) for SIZE bytes.  */
 [[nodiscard]] bool
@@ -93,7 +88,7 @@ translate (gaspi_rank_t rank, std::uintptr_t addr, std::size_t size,
            gaspi_segment_id_t *seg, gaspi_offset_t *off)
 {
   const segment_bases &b = bases.at (rank);
-  if (addr >= b.heap && addr - b.heap + size <= heap_bytes)
+  if (addr >= b.heap && addr - b.heap + size <= symmetric_bytes)
     {
       *seg = heap_segment;
       *off = addr - b.heap;
@@ -101,7 +96,7 @@ translate (gaspi_rank_t rank, std::uintptr_t addr, std::size_t size,
     }
   if (addr >= b.local && addr - b.local + size <= local_bytes)
     {
-      *seg = local_heap_segment;
+      *seg = prif_heap_segment;
       *off = addr - b.local;
       return true;
     }
@@ -123,35 +118,21 @@ complete (gaspi_rank_t rank)
   return 0;
 }
 
-/* Copy SIZE bytes between LOCAL and (SEG, OFF) on RANK, through the
-   staging segment.  */
-[[nodiscard]] int
-transfer (bool put, gaspi_rank_t rank, gaspi_segment_id_t seg,
-          gaspi_offset_t off, char *local, std::size_t size)
+/* Post a read or write of SIZE bytes between (LSEG, LOFF) on this
+   image and (SEG, OFF) on RANK to the main queue.  */
+inline void
+post (bool put, gaspi_segment_id_t lseg, gaspi_offset_t loff,
+      gaspi_rank_t rank, gaspi_segment_id_t seg, gaspi_offset_t off,
+      std::size_t size)
 {
-  if (image_state (rank) == CAF_STAT_FAILED_IMAGE)
-    return CAF_STAT_FAILED_IMAGE;
-  for (std::size_t done = 0; done < size;)
-    {
-      const std::size_t n = std::min (staging_size, size - done);
-      if (put)
-        {
-          std::memcpy (staging, local + done, n);
-          check_gaspi (gaspi_write (staging_segment, 0, rank, seg, off + done,
-                                    n, main_queue, GASPI_BLOCK),
-                       "gaspi_write");
-        }
-      else
-        check_gaspi (gaspi_read (staging_segment, 0, rank, seg, off + done, n,
-                                 main_queue, GASPI_BLOCK),
-                     "gaspi_read");
-      if (const int s = complete (rank); s != 0)
-        return s;
-      if (!put)
-        std::memcpy (local + done, staging, n);
-      done += n;
-    }
-  return 0;
+  if (put)
+    check_gaspi (gaspi_write (lseg, loff, rank, seg, off, size, main_queue,
+                              GASPI_BLOCK),
+                 "gaspi_write");
+  else
+    check_gaspi (
+        gaspi_read (lseg, loff, rank, seg, off, size, main_queue, GASPI_BLOCK),
+        "gaspi_read");
 }
 
 /* Copy SIZE bytes between (LSEG, LOFF) on this image and (SEG, OFF) on
@@ -172,17 +153,32 @@ transfer_direct (bool put, gaspi_rank_t rank, gaspi_segment_id_t seg,
   for (std::size_t done = 0; done < size;)
     {
       const std::size_t n = std::min (max_piece, size - done);
-      if (put)
-        check_gaspi (gaspi_write (lseg, loff + done, rank, seg, off + done, n,
-                                  main_queue, GASPI_BLOCK),
-                     "gaspi_write");
-      else
-        check_gaspi (gaspi_read (lseg, loff + done, rank, seg, off + done, n,
-                                 main_queue, GASPI_BLOCK),
-                     "gaspi_read");
+      post (put, lseg, loff + done, rank, seg, off + done, n);
       done += n;
     }
   return complete (rank);
+}
+
+/* Copy SIZE bytes between LOCAL and (SEG, OFF) on RANK, through the
+   staging segment.  */
+[[nodiscard]] int
+transfer (bool put, gaspi_rank_t rank, gaspi_segment_id_t seg,
+          gaspi_offset_t off, char *local, std::size_t size)
+{
+  for (std::size_t done = 0; done < size;)
+    {
+      const std::size_t n = std::min (staging_size, size - done);
+      if (put)
+        std::memcpy (staging, local + done, n);
+      if (const int s = transfer_direct (put, rank, seg, off + done,
+                                         prif_staging_segment, 0, n);
+          s != 0)
+        return s;
+      if (!put)
+        std::memcpy (local + done, staging, n);
+      done += n;
+    }
+  return 0;
 }
 
 } // namespace
@@ -203,14 +199,13 @@ prif_gaspi_start ()
      finalized already, or the image left with _exit.  */
   if (std::atexit ([] { _gfortran_caf_finalize (); }) != 0)
     fatal ("prif_init: cannot register the exit handler");
-  heap_bytes = size_from_env ("CAF_GASPI_HEAP_SIZE", default_heap_size);
-  heap_bytes = align_up (heap_bytes, 64);
-  local_bytes = align_up (heap_bytes / 4, local_heap_alignment);
-  local_base = create_segment (local_heap_segment, local_bytes,
+  symmetric_bytes = heap_bytes ();
+  local_bytes = align_up (symmetric_bytes / 4, local_heap_alignment);
+  local_base = create_segment (prif_heap_segment, local_bytes,
                                GASPI_MEM_UNINITIALIZED);
-  staging = create_segment (staging_segment, staging_size,
+  staging = create_segment (prif_staging_segment, staging_size,
                             GASPI_MEM_UNINITIALIZED);
-  local_free.emplace (0, local_bytes);
+  local_blocks.reset (local_bytes);
 
   /* Publish both base addresses: an element-wise sum in which each
      image fills only its own pair.  */
@@ -253,21 +248,10 @@ prif_gaspi_heap_free (std::uint64_t offset)
 extern "C" void *
 prif_gaspi_local_alloc (std::size_t size)
 {
-  const std::size_t need
-      = align_up (size == 0 ? 1 : size, local_heap_alignment);
   const std::lock_guard<std::mutex> lock (local_mutex);
-  for (auto it = local_free.begin (); it != local_free.end (); ++it)
-    {
-      if (it->second < need)
-        continue;
-      const auto [off, avail] = *it;
-      local_free.erase (it);
-      if (avail > need)
-        local_free.emplace (off + need, avail - need);
-      local_used.emplace (off, need);
-      return local_base + off;
-    }
-  return nullptr;
+  const auto off = local_blocks.alloc (
+      align_up (size == 0 ? 1 : size, local_heap_alignment));
+  return off ? local_base + *off : nullptr;
 }
 
 /* Returns nonzero if P was not allocated by prif_gaspi_local_alloc.  */
@@ -278,30 +262,8 @@ prif_gaspi_local_free (void *p)
   if (c < local_base || c >= local_base + local_bytes)
     return 1;
   const std::lock_guard<std::mutex> lock (local_mutex);
-  auto used = local_used.find (static_cast<std::size_t> (c - local_base));
-  if (used == local_used.end ())
-    return 1;
-  std::size_t start = used->first;
-  std::size_t size = used->second;
-  local_used.erase (used);
-  auto next = local_free.lower_bound (start);
-  if (next != local_free.end () && start + size == next->first)
-    {
-      size += next->second;
-      next = local_free.erase (next);
-    }
-  if (next != local_free.begin ())
-    {
-      auto prev = std::prev (next);
-      if (prev->first + prev->second == start)
-        {
-          start = prev->first;
-          size += prev->second;
-          local_free.erase (prev);
-        }
-    }
-  local_free.emplace (start, size);
-  return 0;
+  return local_blocks.release (static_cast<std::size_t> (c - local_base)) ? 0
+                                                                          : 1;
 }
 
 /* Address of OFFSET in the symmetric heap of initial-team image
@@ -414,12 +376,14 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
                     const std::ptrdiff_t *lstride, std::size_t elem,
                     const std::size_t *extent, int rank)
 {
+  if (elem == 0)
+    return 0;
   const std::vector<std::ptrdiff_t> roffs
       = element_offsets (rstride, extent, rank);
+  if (roffs.empty ())
+    return 0;
   const std::vector<std::ptrdiff_t> loffs
       = element_offsets (lstride, extent, rank);
-  if (roffs.empty () || elem == 0)
-    return 0;
   auto *lbase = static_cast<char *> (local);
   const auto target = static_cast<gaspi_rank_t> (image - 1);
   if (target == state.rank)
@@ -456,9 +420,7 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
   if (put == 0 && span <= staging_size
       && span <= std::max<std::size_t> (8 * elem * roffs.size (), 64 << 10))
     {
-      check_gaspi (gaspi_read (staging_segment, 0, target, seg, base, span,
-                               main_queue, GASPI_BLOCK),
-                   "gaspi_read");
+      post (false, prif_staging_segment, 0, target, seg, base, span);
       if (const int s = complete (target); s != 0)
         return s;
       for (std::size_t k = 0; k < roffs.size (); ++k)
@@ -476,15 +438,11 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
     return static_cast<std::size_t> (
         std::max<gaspi_number_t> (1, std::min (m, q / 2)));
   }();
-  struct run
-  {
-    gaspi_offset_t local;  /* In the staging segment.  */
-    gaspi_offset_t remote; /* In SEG on TARGET.  */
-    std::size_t bytes;
-  };
-  std::vector<run> runs;
-  std::vector<gaspi_segment_id_t> lsegs;
-  std::vector<gaspi_segment_id_t> rsegs;
+  /* One list element per run of elements adjacent on the remote side,
+     posted as list transfers.  */
+  /* Not const: GASPI takes the lists as non-const pointers.  */
+  std::vector<gaspi_segment_id_t> lsegs (list_max, prif_staging_segment);
+  std::vector<gaspi_segment_id_t> rsegs (list_max, seg);
   std::vector<gaspi_offset_t> list_loffs;
   std::vector<gaspi_offset_t> list_roffs;
   std::vector<gaspi_size_t> sizes;
@@ -498,9 +456,9 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
       if (put != 0)
         for (std::size_t k = first; k < last; ++k)
           std::memcpy (staging + ((k - first) * elem), lbase + loffs[k], elem);
-      /* One list element per run of elements adjacent on the remote
-         side, posted as list transfers.  */
-      runs.clear ();
+      list_loffs.clear ();
+      list_roffs.clear ();
+      sizes.clear ();
       for (std::size_t k = first; k < last;)
         {
           std::size_t j = k + 1;
@@ -508,38 +466,27 @@ prif_gaspi_strided (int put, int image, std::intptr_t remote,
                  && roffs[j]
                         == roffs[j - 1] + static_cast<std::ptrdiff_t> (elem))
             ++j;
-          runs.push_back (
-              { (k - first) * elem,
-                base + static_cast<gaspi_offset_t> (roffs[k] - *lo),
-                (j - k) * elem });
+          list_loffs.push_back ((k - first) * elem);
+          list_roffs.push_back (
+              base + static_cast<gaspi_offset_t> (roffs[k] - *lo));
+          sizes.push_back ((j - k) * elem);
           k = j;
         }
-      for (std::size_t r = 0; r < runs.size (); r += list_max)
+      for (std::size_t r = 0; r < sizes.size (); r += list_max)
         {
-          const std::size_t m = std::min (list_max, runs.size () - r);
-          lsegs.assign (m, staging_segment);
-          rsegs.assign (m, seg);
-          list_loffs.resize (m);
-          list_roffs.resize (m);
-          sizes.resize (m);
-          for (std::size_t i = 0; i < m; ++i)
-            {
-              list_loffs[i] = runs[r + i].local;
-              list_roffs[i] = runs[r + i].remote;
-              sizes[i] = runs[r + i].bytes;
-            }
-          const auto num = static_cast<gaspi_number_t> (m);
+          const auto num = static_cast<gaspi_number_t> (
+              std::min (list_max, sizes.size () - r));
           if (put != 0)
-            check_gaspi (
-                gaspi_write_list (num, lsegs.data (), list_loffs.data (),
-                                  target, rsegs.data (), list_roffs.data (),
-                                  sizes.data (), main_queue, GASPI_BLOCK),
-                "gaspi_write_list");
+            check_gaspi (gaspi_write_list (
+                             num, lsegs.data (), list_loffs.data () + r,
+                             target, rsegs.data (), list_roffs.data () + r,
+                             sizes.data () + r, main_queue, GASPI_BLOCK),
+                         "gaspi_write_list");
           else
             check_gaspi (
-                gaspi_read_list (num, lsegs.data (), list_loffs.data (),
-                                 target, rsegs.data (), list_roffs.data (),
-                                 sizes.data (), main_queue, GASPI_BLOCK),
+                gaspi_read_list (num, lsegs.data (), list_loffs.data () + r,
+                                 target, rsegs.data (), list_roffs.data () + r,
+                                 sizes.data () + r, main_queue, GASPI_BLOCK),
                 "gaspi_read_list");
           if (const int s = drain_if_full (target); s != 0)
             return s;
@@ -563,6 +510,7 @@ namespace
 constexpr int lock_held_by_me = 2001;
 constexpr int lock_not_locked = 2002;
 constexpr int lock_held_by_other = 2003;
+constexpr int lock_taken_over = 2004;
 
 enum atomic_op
 {
@@ -585,24 +533,20 @@ word (gaspi_rank_t rank, std::intptr_t addr, gaspi_segment_id_t *seg,
          && *off % sizeof (gaspi_atomic_value_t) == 0;
 }
 
-[[nodiscard]] gaspi_atomic_value_t
+/* GASPI atomics on (SEG, OFF) of RANK: the previous value, or nothing
+   if RANK has failed (then nothing is accessed).  */
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 fetch_add (gaspi_segment_id_t seg, gaspi_offset_t off, gaspi_rank_t rank,
            gaspi_atomic_value_t add)
 {
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (
-      gaspi_atomic_fetch_add (seg, off, rank, add, &old, GASPI_BLOCK));
-  return old;
+  return segment_fetch_add (seg, off, rank, add);
 }
 
-[[nodiscard]] gaspi_atomic_value_t
+[[nodiscard]] std::optional<gaspi_atomic_value_t>
 compare_swap (gaspi_segment_id_t seg, gaspi_offset_t off, gaspi_rank_t rank,
               gaspi_atomic_value_t expect, gaspi_atomic_value_t desired)
 {
-  gaspi_atomic_value_t old = 0;
-  CAF_GASPI_CHECK (gaspi_atomic_compare_swap (seg, off, rank, expect, desired,
-                                              &old, GASPI_BLOCK));
-  return old;
+  return segment_compare_swap (seg, off, rank, expect, desired);
 }
 
 } // namespace
@@ -626,7 +570,7 @@ prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
   const auto v = static_cast<gaspi_atomic_value_t> (value);
-  gaspi_atomic_value_t prev = 0;
+  std::optional<gaspi_atomic_value_t> prev;
   switch (op)
     {
     case op_add:
@@ -641,9 +585,11 @@ prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
       break;
     default:
       {
-        gaspi_atomic_value_t cur = fetch_add (seg, off, rank, 0);
-        for (;;)
+        /* AND, OR, XOR and DEFINE: a compare-and-swap loop.  */
+        prev = fetch_add (seg, off, rank, 0);
+        while (prev)
           {
+            const gaspi_atomic_value_t cur = *prev;
             gaspi_atomic_value_t next = v;
             if (op == op_and)
               next = cur & v;
@@ -651,17 +597,16 @@ prif_gaspi_atomic (int op, int image, std::intptr_t remote, std::int64_t value,
               next = cur | v;
             else if (op == op_xor)
               next = cur ^ v;
-            const gaspi_atomic_value_t got
-                = compare_swap (seg, off, rank, cur, next);
-            if (got == cur)
+            prev = compare_swap (seg, off, rank, cur, next);
+            if (prev && *prev == cur)
               break;
-            cur = got;
           }
-        prev = cur;
       }
       break;
     }
-  *old = static_cast<std::int64_t> (prev);
+  if (!prev)
+    return CAF_STAT_FAILED_IMAGE;
+  *old = static_cast<std::int64_t> (*prev);
   return 0;
 }
 
@@ -677,7 +622,8 @@ prif_gaspi_counter_wait (void *local, std::int64_t count)
   const auto need = static_cast<gaspi_atomic_value_t> (count > 0 ? count : 1);
   for (unsigned attempt = 0;; ++attempt)
     {
-      if (fetch_add (seg, off, state.rank, 0) >= need)
+      /* Atomics on this image's own memory cannot fail.  */
+      if (fetch_add (seg, off, state.rank, 0).value_or (0) >= need)
         {
           /* Only this image waits on its own counter, so it cannot drop
              below NEED meanwhile.  */
@@ -692,7 +638,9 @@ prif_gaspi_counter_wait (void *local, std::int64_t count)
 
 /* LOCK (TRY: with ACQUIRED_LOCK=) of the lock word at REMOTE on IMAGE.
    *ACQUIRED is set when TRY.  Returns 0, -1, a libcaf STAT value for a
-   stopped or failed image, or lock_held_by_me.  */
+   stopped or failed IMAGE, lock_held_by_me, or lock_taken_over when the
+   lock was held by a failed image and now belongs to this one (F2023
+   11.7.10: STAT_UNLOCKED_FAILED_IMAGE), as libcaf_gaspi's LOCK does.  */
 extern "C" int
 prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
 {
@@ -702,11 +650,19 @@ prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
   if (!word (rank, remote, &seg, &off))
     return -1;
   const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
+  /* The holder and when it was last pinged: a holder that dies without
+     unlocking must not keep the lock for ever.  */
+  gaspi_atomic_value_t holder = 0;
+  auto last_ping = std::chrono::steady_clock::now ();
+  int result = 0;
   for (unsigned attempt = 0;; ++attempt)
     {
       if (const int s = image_state (rank); s != 0)
         return s;
-      const gaspi_atomic_value_t old = compare_swap (seg, off, rank, 0, me);
+      const auto seen = compare_swap (seg, off, rank, 0, me);
+      if (!seen)
+        return CAF_STAT_FAILED_IMAGE;
+      const gaspi_atomic_value_t old = *seen;
       if (old == 0)
         {
           *acquired = 1;
@@ -714,6 +670,25 @@ prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
         }
       if (old == me)
         return lock_held_by_me;
+      const auto holder_rank = static_cast<gaspi_rank_t> (old - 1);
+      if (old != holder)
+        {
+          holder = old;
+          last_ping = std::chrono::steady_clock::now ();
+        }
+      else if (const auto now = std::chrono::steady_clock::now ();
+               now - last_ping > std::chrono::seconds (1))
+        {
+          last_ping = now;
+          (void)check_alive (holder_rank);
+        }
+      if (image_state (holder_rank) == CAF_STAT_FAILED_IMAGE
+          && compare_swap (seg, off, rank, old, me) == old)
+        {
+          *acquired = 1;
+          result = lock_taken_over;
+          break;
+        }
       if (try_only != 0)
         {
           *acquired = 0;
@@ -722,7 +697,7 @@ prif_gaspi_lock (int image, std::intptr_t remote, int try_only, int *acquired)
       backoff (attempt, 16, 256);
     }
   std::atomic_thread_fence (std::memory_order_seq_cst);
-  return 0;
+  return result;
 }
 
 /* UNLOCK.  Returns 0, -1, a libcaf STAT value for a stopped or failed
@@ -740,10 +715,12 @@ prif_gaspi_unlock (int image, std::intptr_t remote)
   std::atomic_thread_fence (std::memory_order_seq_cst);
   wait_all_queues ();
   const auto me = static_cast<gaspi_atomic_value_t> (initial_image_index ());
-  const gaspi_atomic_value_t old = compare_swap (seg, off, rank, me, 0);
-  if (old == me)
+  const auto seen = compare_swap (seg, off, rank, me, 0);
+  if (!seen)
+    return CAF_STAT_FAILED_IMAGE;
+  if (*seen == me)
     return 0;
-  return old == 0 ? lock_not_locked : lock_held_by_other;
+  return *seen == 0 ? lock_not_locked : lock_held_by_other;
 }
 
 /* Teams.  */
@@ -755,13 +732,13 @@ prif_gaspi_unlock (int image, std::intptr_t remote)
 extern "C" int
 prif_gaspi_initial_index (void *team, int has_number, int number, int index)
 {
-  const struct team *t = nullptr;
-  if (team != nullptr)
-    t = static_cast<const struct team *> (team);
-  else if (has_number != 0)
-    t = select_team (nullptr, &number);
-  else
-    t = current_team;
+  const struct team *const t = [&] () -> const struct team * {
+    if (team != nullptr)
+      return static_cast<const struct team *> (team);
+    if (has_number != 0)
+      return select_team (nullptr, &number);
+    return current_team;
+  }();
   gaspi_rank_t rank = 0;
   if (t == nullptr || !team_rank (*t, index, &rank))
     return 0;
@@ -804,8 +781,7 @@ prif_gaspi_co_reduce_buffer (void *data, std::size_t count, std::size_t elem,
           /* The result goes to ARG2_AND_OUT; ARG1 is only read.  */
           op (const_cast<char *> (src), dst, m, cdata);
         };
-  const int st
-      = allreduce_current (static_cast<char *> (data), count, elem, combine);
+  const int st = allreduce (static_cast<char *> (data), count, elem, combine);
   if (st != 0)
     {
       report_error (st, "collective subroutine: failed image in the team",

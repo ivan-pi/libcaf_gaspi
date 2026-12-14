@@ -23,18 +23,8 @@ set_target_properties(caf_gaspi_runtime PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)
-# LTO objects need an LTO link: only when every library that links them
-# is linked by the GNU toolchain.
-if(CAF_GASPI_IPO_OK AND (NOT CAF_GASPI_PRIF
-    OR CMAKE_Fortran_COMPILER_ID STREQUAL "GNU"))
-  set(CAF_GASPI_RUNTIME_IPO ON PARENT_SCOPE)
-  set(runtime_ipo ON)
-else()
-  set(CAF_GASPI_RUNTIME_IPO OFF PARENT_SCOPE)
-  set(runtime_ipo OFF)
-endif()
 set_target_properties(caf_gaspi_runtime PROPERTIES
-  INTERPROCEDURAL_OPTIMIZATION ${runtime_ipo})
+  INTERPROCEDURAL_OPTIMIZATION ${CAF_GASPI_RUNTIME_IPO})
 
 # The vendored GCC headers use GNU extensions (flexible array members in
 # C++); include them as system headers so -Wpedantic stays quiet.
@@ -66,7 +56,7 @@ set_target_properties(caf_gaspi PROPERTIES
   SOVERSION ${PROJECT_VERSION_MAJOR}
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON
-  INTERPROCEDURAL_OPTIMIZATION ${runtime_ipo})
+  INTERPROCEDURAL_OPTIMIZATION ${CAF_GASPI_RUNTIME_IPO})
 caf_gaspi_warnings(caf_gaspi)
 
 install(TARGETS caf_gaspi

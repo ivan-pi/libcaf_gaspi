@@ -25,12 +25,9 @@ set_target_properties(prif_gaspi PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON
   LINKER_LANGUAGE CXX
-  Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/mod)
-
-target_include_directories(prif_gaspi SYSTEM
-  PRIVATE ${PROJECT_SOURCE_DIR}/include ${GPI2_INCLUDE_DIRS})
-set_target_properties(prif_gaspi PROPERTIES
+  Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/mod
   INTERPROCEDURAL_OPTIMIZATION ${CAF_GASPI_RUNTIME_IPO})
+
 target_include_directories(prif_gaspi
   INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/mod>)
 # prif_cfi.c reads the Fortran compiler's C descriptors, so it needs that
