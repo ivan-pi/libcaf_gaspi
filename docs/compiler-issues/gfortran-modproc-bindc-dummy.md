@@ -2,6 +2,13 @@
 
 Status: **not filed yet** (draft for GCC Bugzilla, component `fortran`).
 Reproducer: [`reproducers/gfortran-modproc-bindc-dummy.f90`](reproducers/gfortran-modproc-bindc-dummy.f90).
+
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| fail (compile error) | fail (compile error) | fail (compile error) | pass | pass |
+
 Found while writing the PRIF stubs (`src/prif/prif_stub_s.F90`): the
 `final_proc` dummy of `prif_allocate_coarray` is declared with
 `procedure(prif_coarray_cleanup_interface), pointer`, and that abstract

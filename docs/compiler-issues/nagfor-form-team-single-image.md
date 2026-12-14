@@ -1,11 +1,22 @@
-# NAG: FORM TEAM is not available with one image
+# NAG: FORM TEAM and GET_TEAM are not available with one image
 
 - **Affects:** NAG Fortran 7.2 (build 7225)
-- **Found by:** `tests/fortran/teams.f90` with 1 image
+- **Found by:** `tests/fortran/teams.f90` with 1 image; GCC testsuite
+  `coarray/coindexed_3.f08` with 1 image
 - **Upstream:** not reported yet
-- **Reproducer:** [`reproducers/nagfor-form-team-single-image.f90`](reproducers/nagfor-form-team-single-image.f90)
+- **Reproducer:** [`reproducers/nagfor-form-team-single-image.f90`](reproducers/nagfor-form-team-single-image.f90),
+  [`reproducers/nagfor-get-team-single-image.f90`](reproducers/nagfor-get-team-single-image.f90)
+
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| pass | pass | pass | pass | fail (runtime error) |
+
+Both reproducers, 1 image.
 
 Run with one image, FORM TEAM stops with "FORM TEAM is not available in
-single image mode". The standard has no such restriction.
+single image mode", and GET_TEAM with "GET_TEAM is not available in single
+image mode". The standard has no such restriction. With 2 images both work.
 
 **Workaround:** none needed in libcaf_gaspi.

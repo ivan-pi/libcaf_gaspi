@@ -1,15 +1,20 @@
-# gfortran: coindexed access to a `class(t)` coarray dummy goes to the wrong image
+# gfortran: coindexed access to a scalar `class(t)` coarray dummy goes to the wrong image
 
-- **Affects:** gfortran 16.2
+- **Affects:** gfortran 16.2, with every coarray library
 - **Found by:** GCC's own `gfortran.dg/coarray/dummy_3.f90`, run with 1 image
 - **Upstream:** not filed yet
-- **Reproducer:** `dummy_3.f90` in the GCC testsuite
+- **Reproducer:** [`reproducers/gfortran-class-dummy-cobound.f90`](reproducers/gfortran-class-dummy-cobound.f90)
 
-For a dummy `class(t) :: x(:)[*]`, `x(:)[n]` is sent to image `n + 1`: the
-generated code uses a lower cobound of 0 instead of 1. GCC's testsuite does
-not notice, because it runs `dummy_3.f90` with 8 images that all hold the
-same data. With 1 image, both libcaf_shmem and libcaf_gaspi report an
-invalid image index.
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| fail (wrong result) | fail (wrong result) | fail (wrong result) | pass | pass |
+
+For a scalar dummy `class(t) :: x[*]`, `x[n]` uses a wrong image index:
+usually uninitialised garbage, sometimes `n + 1`. libcaf_gaspi reports an
+invalid image index; libcaf_shmem and OpenCoarrays read garbage. It fails
+with 1 and with 2 images. An array dummy `class(t) :: x(:)[*]` works.
 
 **Workaround:** none in libcaf_gaspi (the library cannot tell). Avoid
-polymorphic coarray dummies.
+scalar polymorphic coarray dummies.

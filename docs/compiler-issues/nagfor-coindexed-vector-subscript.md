@@ -5,6 +5,12 @@
 - **Upstream:** not reported yet
 - **Reproducer:** [`reproducers/nagfor-coindexed-vector-subscript.f90`](reproducers/nagfor-coindexed-vector-subscript.f90)
 
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| pass | pass | pass | pass | fail (ICE) |
+
 A coindexed reference with a vector subscript, such as `a(idx)[img]`,
 stops the compiler with "Panic: evcoindexed with bad N_COINDEXED parent".
 

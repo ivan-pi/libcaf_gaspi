@@ -3,6 +3,12 @@
 Status: **not filed yet**. This is a draft for GCC Bugzilla, component `fortran`.
 Reproducer: [`reproducers/gfortran-coindexed-get-assumed-shape.f90`](reproducers/gfortran-coindexed-get-assumed-shape.f90).
 
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| fail (crash) | fail (crash) | fail (crash) | pass | pass |
+
 We found this while running the EPCC cafbench micro-benchmarks. Their
 `cafget` routines read `source(i:j)[image]`, where `source` is a dummy
 declared `dimension(:), codimension[*]`. The program crashed under both

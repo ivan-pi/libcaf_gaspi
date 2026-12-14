@@ -2,6 +2,13 @@
 
 Status: **not filed yet** (draft for GCC Bugzilla, component `fortran`).
 Reproducer: [`reproducers/gfortran-smod-c-funptr-bindc.f90`](reproducers/gfortran-smod-c-funptr-bindc.f90).
+
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| fail (compile error) | fail (compile error) | fail (compile error) | pass | pass |
+
 Found while implementing PRIF (`src/prif/`, commit 6263f7c).  A grandchild
 submodule of `prif` (via `prif_common_s`) failed to compile once
 `prif_common_s` used `c_null_funptr`.  Workaround in libcaf_gaspi: keep

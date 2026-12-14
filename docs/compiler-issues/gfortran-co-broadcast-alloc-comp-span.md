@@ -6,6 +6,14 @@
 - **Reproducer:** [`reproducers/gfortran-co-broadcast-alloc-comp.f90`](reproducers/gfortran-co-broadcast-alloc-comp.f90)
   (the crash depends on stack contents)
 
+**Cross-check:**
+
+| gfortran+libcaf_gaspi | gfortran+libcaf_shmem | gfortran+OpenCoarrays | ifx 2026.1 | nagfor 7.2 |
+|---|---|---|---|---|
+| fail (runtime error) | fail (crash) | fail (crash) | pass | pass |
+
+libcaf_gaspi stops with its diagnostic (the workaround).
+
 For each allocatable component, the code generated for `CO_BROADCAST`
 (`BCAST_ALLOC_COMP` in `trans-array.cc`) builds a rank-1 descriptor and
 passes it to `_gfortran_caf_co_broadcast`. Its `span` and `offset` fields
