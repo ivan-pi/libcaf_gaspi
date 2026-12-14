@@ -5,8 +5,7 @@
 ! Copyright (C) 2026 The libcaf_gaspi authors.
 ! SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
 module caf_gaspi_info
-  use, intrinsic :: iso_c_binding, only: c_char, c_int, c_int64_t, c_ptr, &
-                                         c_size_t, c_f_pointer, c_null_char
+  use, intrinsic :: iso_c_binding, only: c_char, c_int, c_int64_t, c_size_t
   use, intrinsic :: iso_fortran_env, only: int64, error_unit
   implicit none
   private
@@ -39,7 +38,7 @@ module caf_gaspi_info
 
   type, bind(c) :: gaspi_info
     integer(c_int) :: version_major, version_minor, version_revision
-    integer(c_int) :: network, rank, nranks, local_rank, local_num
+    integer(c_int) :: network, rank, nranks
     integer(c_int) :: numa_socket
     integer(c_int64_t) :: segment_max, segment_num, queue_num, queue_max
     integer(c_int64_t) :: queue_size_max, notification_num
@@ -51,11 +50,6 @@ module caf_gaspi_info
                         gaspi_ofi = 5
 
   interface
-    function query_version() bind(c, name='caf_gaspi_query_version')
-      import :: c_ptr
-      type(c_ptr) :: query_version
-    end function query_version
-
     function query_heap(info) bind(c, name='caf_gaspi_query_heap')
       import :: c_int, heap_info
       type(heap_info), intent(out) :: info
@@ -78,11 +72,10 @@ module caf_gaspi_info
       integer(c_int) :: info_host_name
     end function info_host_name
 
-    function info_node_images(images, capacity, count) &
+    function info_node_images(images, count) &
         bind(c, name='caf_gaspi_info_node_images')
       import :: c_int
       integer(c_int), intent(out) :: images(*)
-      integer(c_int), value :: capacity
       integer(c_int), intent(out) :: count
       integer(c_int) :: info_node_images
     end function info_node_images
@@ -111,20 +104,14 @@ contains
   function caf_host_name(image) result(name)
     integer, intent(in), optional :: image
     character(:), allocatable :: name
-    character(kind=c_char, len=1) :: buf(256)
+    character(kind=c_char, len=256) :: buf
     integer(c_size_t) :: n
-    integer :: i, k
-    if (present(image)) then
-      k = image
-    else
-      k = this_image()
-    end if
-    if (info_host_name(int(k, c_int), buf, size(buf, kind=c_size_t), n) /= 0) &
+    integer :: k
+    k = this_image()
+    if (present(image)) k = image
+    if (info_host_name(int(k, c_int), buf, len(buf, kind=c_size_t), n) /= 0) &
       call fail('caf_host_name: image index out of range')
-    allocate (character(int(n)) :: name)
-    do i = 1, int(n)
-      name(i:i) = buf(i)
-    end do
+    name = buf(1:n)
   end function caf_host_name
 
   ! The images on this image's node (host), in increasing order.
@@ -133,18 +120,14 @@ contains
     integer(c_int), allocatable :: buf(:)
     integer(c_int) :: n
     allocate (buf(num_images()))
-    if (info_node_images(buf, int(size(buf), c_int), n) /= 0) &
+    if (info_node_images(buf, n) /= 0) &
       call fail('the coarray runtime is not running')
     images = int(buf(1:n))
   end function caf_node_images
 
   ! Index of this image among caf_node_images().
   integer function caf_node_image_index()
-    integer, allocatable :: images(:)
-    integer :: me
-    images = caf_node_images()
-    me = this_image()
-    caf_node_image_index = findloc(images, me, dim=1)
+    caf_node_image_index = findloc(caf_node_images(), this_image(), dim=1)
   end function caf_node_image_index
 
   ! NUMA socket of this image (gaspi_numa_socket), -1 if GPI-2 does
@@ -155,19 +138,10 @@ contains
     caf_numa_socket = info%numa_socket
   end function caf_numa_socket
 
-  ! Version of libcaf_gaspi, e.g. "0.1.0".
+  ! Version of libcaf_gaspi, e.g. "0.1.0" (built together with it).
   function caf_library_version() result(version)
     character(:), allocatable :: version
-    character(kind=c_char), pointer :: s(:)
-    integer :: n
-    call c_f_pointer(query_version(), s, [64])
-    n = 0
-    do while (n < size(s))
-      if (s(n + 1) == c_null_char) exit
-      n = n + 1
-    end do
-    allocate (character(n) :: version)
-    version = transfer(s(1:n), version)
+    version = CAF_GASPI_VERSION
   end function caf_library_version
 
   ! Version of GPI-2 (gaspi_version), e.g. "1.8.0".

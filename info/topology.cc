@@ -27,13 +27,12 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include <unistd.h>
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 /* Host names come from the GPI-2 machine file (GASPI_MFILE), whose line
@@ -49,7 +48,6 @@ namespace
 struct host_table
 {
   std::vector<std::string> names; /* By GASPI rank; empty if unknown.  */
-  std::string own;                /* This image's host name.  */
   int rank = -1;                  /* This image's GASPI rank.  */
 };
 
@@ -86,49 +84,41 @@ read_machine_file (std::size_t n)
   return names;
 }
 
-/* The host table, read once.  Null before the runtime is up.  */
-[[nodiscard]] const host_table *
+/* The host table, read on the first call (after start-up, as every
+   Fortran statement runs after _gfortran_caf_init).  */
+[[nodiscard]] const host_table &
 hosts ()
 {
-  static host_table table;
-  static bool ready = false;
-  if (ready)
-    return &table;
-  caf_gaspi_gaspi_info info{};
-  if (caf_gaspi_query_gaspi (&info) != 0)
-    return nullptr;
-  table.rank = info.rank;
-  table.names = read_machine_file (static_cast<std::size_t> (info.nranks));
-  table.own = table.names.empty ()
-                  ? own_host_name ()
-                  : table.names[static_cast<std::size_t> (table.rank)];
-  ready = true;
-  return &table;
+  static const host_table table = [] {
+    caf_gaspi_gaspi_info info{};
+    if (caf_gaspi_query_gaspi (&info) != 0)
+      return host_table{};
+    const auto n = static_cast<std::size_t> (info.nranks);
+    const auto me = static_cast<std::size_t> (info.rank);
+    std::vector<std::string> names = read_machine_file (n);
+    if (names.empty ())
+      {
+        names.resize (n);
+        names[me] = own_host_name ();
+      }
+    return host_table{ .names = std::move (names), .rank = info.rank };
+  }();
+  return table;
 }
 
-/* GASPI ranks of the current team in image index order.  */
+/* GASPI ranks of the current team in image index order; empty if the
+   runtime is not running.  */
 [[nodiscard]] std::vector<int>
 team_ranks ()
 {
+  std::vector<int> ranks (hosts ().names.size ());
   int size = 0;
-  int index = 0;
-  if (caf_gaspi_query_team (&size, &index) != 0)
+  if (caf_gaspi_query_team (ranks.data (), static_cast<int> (ranks.size ()),
+                            &size)
+      != 0)
     return {};
-  std::vector<int> ranks (static_cast<std::size_t> (size));
-  if (caf_gaspi_query_team_ranks (ranks.data (), size) != 0)
-    return {};
+  ranks.resize (static_cast<std::size_t> (size));
   return ranks;
-}
-
-/* Host name of GASPI rank RANK; empty if unknown.  */
-[[nodiscard]] std::string
-host_of (const host_table &t, int rank)
-{
-  if (rank == t.rank)
-    return t.own;
-  if (t.names.empty ())
-    return {};
-  return t.names[static_cast<std::size_t> (rank)];
 }
 
 } // namespace
@@ -136,43 +126,39 @@ host_of (const host_table &t, int rank)
 extern "C"
 {
   /* Host name of image IMAGE of the current team, in BUF (LEN bytes, not
-     NUL-terminated, blank-padded); *NAME_LEN is its length, 0 if not
-     known.  Returns 0, or 1 if IMAGE is out of range or the runtime is
-     not running.  */
+     NUL-terminated); *NAME_LEN is its length, 0 if not known.  Returns
+     0, or 1 if IMAGE is out of range or the runtime is not running.  */
   [[nodiscard]] int
   caf_gaspi_info_host_name (int image, char *buf, std::size_t len,
                             std::size_t *name_len)
   {
-    const host_table *const t = hosts ();
     const std::vector<int> ranks = team_ranks ();
-    if (t == nullptr || image < 1 || image > static_cast<int> (ranks.size ()))
+    if (image < 1 || image > static_cast<int> (ranks.size ()))
       return 1;
-    const std::string name
-        = host_of (*t, ranks[static_cast<std::size_t> (image - 1)]);
-    const std::size_t n = std::min (name.size (), len);
-    name.copy (buf, n);
-    std::memset (buf + n, ' ', len - n);
-    *name_len = n;
+    const std::string &name = hosts ().names[static_cast<std::size_t> (
+        ranks[static_cast<std::size_t> (image - 1)])];
+    *name_len = name.copy (buf, len);
     return 0;
   }
 
   /* The images of the current team on this image's host, in increasing
-     order, into IMAGES (room for CAPACITY, at least the team size);
-     *COUNT is their number.  Returns 0, or 1 on error.  */
+     order, into IMAGES (room for the team size); *COUNT is their
+     number.  Returns 0, or 1 if the runtime is not running.  */
   [[nodiscard]] int
-  caf_gaspi_info_node_images (int *images, int capacity, int *count)
+  caf_gaspi_info_node_images (int *images, int *count)
   {
-    const host_table *const t = hosts ();
+    const auto &[names, rank] = hosts ();
     const std::vector<int> ranks = team_ranks ();
-    if (t == nullptr || ranks.empty ()
-        || capacity < static_cast<int> (ranks.size ()))
+    if (ranks.empty ())
       return 1;
+    const std::string &own = names[static_cast<std::size_t> (rank)];
     int n = 0;
     int image = 0;
     for (const int r : ranks)
       {
         ++image;
-        if (r == t->rank || (!t->own.empty () && host_of (*t, r) == t->own))
+        if (r == rank
+            || (!own.empty () && names[static_cast<std::size_t> (r)] == own))
           images[n++] = image;
       }
     *count = n;

@@ -60,8 +60,6 @@ extern "C"
     int network;     /* gaspi_network_t (gaspi_network_type).  */
     int rank;        /* gaspi_proc_rank, 0-based (initial team).  */
     int nranks;      /* gaspi_proc_num.  */
-    int local_rank;  /* gaspi_proc_local_rank, 0-based.  */
-    int local_num;   /* gaspi_proc_local_num.  */
     int numa_socket; /* gaspi_numa_socket, -1 if unavailable.  */
     int64_t segment_max;
     int64_t segment_num; /* Segments allocated (by libcaf_gaspi).  */
@@ -73,21 +71,14 @@ extern "C"
     int64_t passive_transfer_size_max;
   };
 
-  /* Version of libcaf_gaspi, e.g. "0.1.0".  */
-  const char *caf_gaspi_query_version (void);
-
   int caf_gaspi_query_heap (struct caf_gaspi_heap_info *info);
 
   int caf_gaspi_query_gaspi (struct caf_gaspi_gaspi_info *info);
 
-  /* Number of images of the current team and the 1-based index of this
-     image in it.  */
-  int caf_gaspi_query_team (int *size, int *index);
-
   /* The 0-based GASPI ranks of the images of the current team, in
-     image index order; RANKS has room for CAPACITY entries (at least
-     the team size).  */
-  int caf_gaspi_query_team_ranks (int *ranks, int capacity);
+     image index order, into RANKS (room for CAPACITY, at least the
+     team size); *SIZE is the team size.  */
+  int caf_gaspi_query_team (int *ranks, int capacity, int *size);
 
 #ifdef __cplusplus
 }
