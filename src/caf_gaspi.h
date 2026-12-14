@@ -37,11 +37,13 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 /* The library is built with hidden visibility; only the ABI entry
@@ -459,21 +461,87 @@ enum class am_kind : std::uint32_t
   barrier_query = 5
 };
 
-using am_buffer = std::vector<char>;
+/* Allocator whose value-initialisation does nothing: growing a buffer
+   that is about to be overwritten does not zero it first.  */
+template <typename T> struct default_init_allocator : std::allocator<T>
+{
+  template <typename U> struct rebind
+  {
+    using other = default_init_allocator<U>;
+  };
+  using std::allocator<T>::allocator;
+  template <typename U>
+  void
+  construct (U *p) noexcept
+  {
+    ::new (static_cast<void *> (p)) U;
+  }
+  template <typename U, typename... Args>
+  void
+  construct (U *p, Args &&...args)
+  {
+    ::new (static_cast<void *> (p)) U (std::forward<Args> (args)...);
+  }
+};
+
+using am_buffer = std::vector<char, default_init_allocator<char>>;
 
 void am_init ();
 void am_finalize ();
-/* Send PAYLOAD to RANK, run the handler for KIND there, return the
-   reply.  The handler may overwrite PAYLOAD when RANK is this image.
-   If the target image has stopped or failed: with STATUS, set it to
+/* A reply: HEAD followed by TAIL_SIZE bytes at TAIL (e.g. a getter's
+   result, sent without copying it into HEAD first).  OWNED, if set, is
+   freed with the reply.  */
+struct am_reply
+{
+  am_buffer head;
+  const char *tail = nullptr;
+  std::size_t tail_size = 0;
+  std::unique_ptr<char, decltype (&std::free)> owned{ nullptr, &std::free };
+
+  am_reply () = default;
+  am_reply (am_buffer b) : head (std::move (b)) {}
+
+  [[nodiscard]] std::size_t
+  size () const
+  {
+    return head.size () + tail_size;
+  }
+
+  /* The whole reply as one buffer.  */
+  [[nodiscard]] am_buffer
+  flatten () &&
+  {
+    if (tail_size > 0)
+      head.insert (head.end (), tail, tail + tail_size);
+    tail = nullptr;
+    tail_size = 0;
+    owned.reset ();
+    return std::move (head);
+  }
+};
+
+/* Called with the reply while it is still in the communication buffer,
+   to use it without copying it out first.  */
+using reply_view = std::function<void (const char *, std::size_t)>;
+
+/* Send PAYLOAD, followed by TAIL_SIZE bytes at TAIL, to RANK, run the
+   handler for KIND there, return the reply.  PAYLOAD's size must be a
+   multiple of payload_alignment when there is a tail.  The handler may
+   overwrite PAYLOAD when RANK is this image.  With VIEW, a reply that
+   arrives in one part is passed to it in place and the returned buffer
+   is empty; a larger one is returned and not passed.  If the target
+   image has stopped or failed: with STATUS, set it to
    CAF_STAT_STOPPED_IMAGE / CAF_STAT_FAILED_IMAGE and return an empty
    reply; without, terminate with an error.  */
 [[nodiscard]] am_buffer am_call (gaspi_rank_t rank, am_kind kind,
-                                 am_buffer &payload, int *status = nullptr);
+                                 am_buffer &payload, int *status = nullptr,
+                                 const char *tail = nullptr,
+                                 std::size_t tail_size = 0,
+                                 const reply_view *view = nullptr);
 /* Handler for one request, defined in rma.cc.  PAYLOAD is writable and
    aligned to payload_alignment.  */
-[[nodiscard]] am_buffer am_handle (am_kind kind, int caller_image,
-                                   char *payload, std::size_t size);
+[[nodiscard]] am_reply am_handle (am_kind kind, int caller_image,
+                                  char *payload, std::size_t size);
 /* Reply to a barrier_query request (sync.cc).  */
 [[nodiscard]] am_buffer handle_barrier_query (const char *payload,
                                               std::size_t size);
