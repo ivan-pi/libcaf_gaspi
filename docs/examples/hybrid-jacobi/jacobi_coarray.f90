@@ -50,11 +50,12 @@ contains
       ! Flip-flop index: cur and nxt alternate between 1 and 2, so each
       ! iteration reads buf(:, cur) and writes buf(:, nxt).
       nxt = 3 - cur
+      change = 0
       do i = lo, hi
         d = b(i) - dot_product(a(i, :), buf(:, cur)) + a(i, i) * buf(i, cur)
         buf(i, nxt) = d / a(i, i)
+        change = max(change, abs(buf(i, nxt) - buf(i, cur)))
       end do
-      change = maxval(abs(buf(lo:hi, nxt) - buf(lo:hi, cur)))
 
       ! Put our block into every other image's copy of the new vector.
       do img = 1, np
