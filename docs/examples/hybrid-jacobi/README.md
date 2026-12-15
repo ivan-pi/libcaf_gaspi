@@ -70,8 +70,9 @@ coarray procedure:
   the first statement of `main` takes the place of `gaspi_proc_init`,
   just as `MPI_Init` comes before `gaspi_proc_init` in the guide. It
   calls `_gfortran_caf_init`, which starts the coarray runtime and
-  GASPI.
-  From then on the program uses GASPI as usual: `gaspi_proc_rank`,
+  GASPI. The program then checks `gaspi_initialized` (a GPI-2
+  extension), so that a coarray runtime without GASPI gives a clear
+  error. From then on the program uses GASPI as usual: `gaspi_proc_rank`,
   `gaspi_proc_num`, its own segment and queue.
 - **Distribution (GASPI).** Rank 0 builds the whole system in its
   segment and sends every other rank its rows of A, their right-hand

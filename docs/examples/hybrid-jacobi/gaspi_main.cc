@@ -99,6 +99,20 @@ main (int argc, char **argv)
   /* First: starts the coarray runtime and, with it, GASPI.  */
   const caf::runtime caf (argc, argv);
 
+  /* Only a GASPI-based runtime (libcaf_gaspi) starts GASPI: with any
+     other one linked in, stop here with a clear message instead of
+     failing in the first GASPI call.  gaspi_initialized is a GPI-2
+     extension (GASPI_Ext.h).  */
+  gaspi_number_t initialized = 0;
+  CHECK (gaspi_initialized (&initialized));
+  if (initialized == 0)
+    {
+      if (caf::this_image () == 1)
+        std::fprintf (stderr, "jacobi_gaspi_main: the coarray runtime did "
+                              "not initialise GASPI\n");
+      caf::error_stop (1);
+    }
+
   gaspi_rank_t rank = 0;
   gaspi_rank_t nranks = 0;
   CHECK (gaspi_proc_rank (&rank));
