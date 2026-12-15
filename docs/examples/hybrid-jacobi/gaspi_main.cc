@@ -59,7 +59,7 @@ template <typename T, int Rank> class view
   static_assert (Rank >= 1 && Rank <= CFI_MAX_RANK);
 
 public:
-  /* view the memory at BASE with EXTENTS, in Fortran order (the first
+  /* View the memory at BASE with EXTENTS, in Fortran order (the first
      extent varies fastest).  */
   template <typename... Extents> explicit view (T *base, Extents... extents)
   {
