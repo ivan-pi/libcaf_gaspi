@@ -48,6 +48,7 @@ A FAIL comment is one of:
 - [Nested submodule loses BIND(C) of C_FUNPTR read from the parent's .smod](gfortran-smod-c-funptr-bindc.md)
 - [libcaf_shmem: CO_REDUCE with a COMPLEX operation gives a wrong result](gfortran-shmem-co-reduce-complex.md)
 - [libcaf_shmem, OpenCoarrays: an image that reached END PROGRAM does not count as stopped](gfortran-shmem-end-program-stopped-image.md)
+- [libcaf_shmem: STOP on some images and END PROGRAM on the others hangs](gfortran-shmem-stop-end-program-hang.md)
 - [libcaf_shmem: crashes at start-up when its shared heap cannot be mapped](gfortran-shmem-mmap-failed.md)
 - [libcaf_shmem: coindexed access through a pointer component crashes](gfortran-shmem-pointer-component.md)
 - [ISO_FORTRAN_ENV has no STAT_UNLOCKED_FAILED_IMAGE](gfortran-stat-unlocked-failed-image.md)
@@ -62,6 +63,7 @@ A FAIL comment is one of:
 - [CO_REDUCE on INTEGER(INT64) combines only the low 32 bits](ifx-co-reduce-int64.md)
 - [`FAIL IMAGE` after a logical IF is rejected](ifx-fail-image-logical-if.md)
 - [LOCK of a lock held by a failed image gives the wrong STAT](ifx-lock-failed-holder.md)
+- [A run-time error in a coarray program gives exit status 0](ifx-runtime-error-exit-status.md)
 
 ## NAG Fortran 7.2
 
