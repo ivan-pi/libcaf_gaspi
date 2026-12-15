@@ -83,10 +83,12 @@ iterations to a coarray procedure:
   MPI in mixed mode. Inside, `jacobi_coarray` (`jacobi_coarray.f90`,
   standard Fortran 2018 with `BIND(C)`) works directly on the GASPI
   segment's memory. Its dummies are assumed-shape arrays, so the C++
-  side describes A (rank 2), b and x with `CFI_establish`
-  (`ISO_Fortran_binding.h`) and passes `CFI_cdesc_t` pointers. It puts
-  its block into the other images' copy with a coindexed assignment,
-  then runs `SYNC ALL` and `CO_MAX` of the local change. A two-column
+  side wraps A (rank 2), b and x in a small `view<T, Rank>` class
+  template (a trimmed-down `Fcpp::cdesc` from
+  [fcpp](https://github.com/ivan-pi/fcpp)) that builds the C descriptor
+  with `CFI_establish` (`ISO_Fortran_binding.h`) and converts to
+  `CFI_cdesc_t *`. It puts its block into the other images' copy with
+  a coindexed assignment, then runs `SYNC ALL` and `CO_MAX` of the local change. A two-column
   coarray `buf(n, 2)[*]` provides the double buffering, so one
   `SYNC ALL` per iteration is enough.
 - **Check (GASPI).** `gaspi_allreduce` (`GASPI_OP_MAX`) of the error on
