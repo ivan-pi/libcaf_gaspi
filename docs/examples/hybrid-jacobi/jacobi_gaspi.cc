@@ -56,7 +56,8 @@ encode (int iteration, bool converged)
    XNEW is N values of work space.  Must be called by all ranks of
    GASPI_GROUP_ALL, i.e. all images of the initial team.
 
-   Returns the number of iterations, or -1 if a GASPI call failed.  */
+   Returns the number of iterations, -1 if a GASPI call failed, or -2
+   if the iterations did not converge within MAXITER.  */
 extern "C" int
 jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
               double *x, double *xnew, int maxiter, double tol)
@@ -155,5 +156,5 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
 
   if (from != 0)
     std::memcpy (x, xnew, static_cast<std::size_t> (n) * sizeof (double));
-  return iteration;
+  return done ? iteration : -2;
 }

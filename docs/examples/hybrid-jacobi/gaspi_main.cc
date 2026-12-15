@@ -217,5 +217,5 @@ main (int argc, char **argv)
 
   CHECK (gaspi_segment_delete (seg));
   CHECK (gaspi_proc_term (GASPI_BLOCK));
-  return iters < maxiter && maxerr <= 1e-9 ? 0 : 1;
+  return iters >= 0 && maxerr <= 1e-9 ? 0 : 1; /* -1: no convergence.  */
 }

@@ -47,14 +47,14 @@ program jacobi_fortran_main
   call co_broadcast(x, source_image=1)
 
   iters = jacobi_gaspi(n, nrows, lo - 1, a, b, x, xnew, maxiter, tol)
-  if (iters < 0) error stop 'GASPI section failed'
+  if (iters == -1) error stop 'GASPI section failed'
 
   ! Back in coarray land: the exact solution is all ones.
   err = maxval(abs(x(lo:hi) - 1))
   call co_max(err)
   if (me == 1) print '(a,i0,a,i0,a,i0,a,es9.2)', 'n = ', n, ', images = ', &
       np, ', iterations = ', iters, ', max error = ', err
-  if (iters >= maxiter .or. err > 1.0e-9_c_double) error stop 1
+  if (iters < 0 .or. err > 1.0e-9_c_double) error stop 1
 
 contains
 

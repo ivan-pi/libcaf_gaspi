@@ -19,7 +19,8 @@ contains
   ! right-hand sides.  X (the same on every image) is the start vector
   ! and receives the result.  From C, A, B and X are C descriptors
   ! (CFI_cdesc_t, ISO_Fortran_binding.h).  Must be called by all images
-  ! of the current team.  Returns the number of iterations.
+  ! of the current team.  Returns the number of iterations, or -1 if
+  ! the iterations did not converge within MAXITER.
   integer(c_int) function jacobi_coarray(a, b, x, offset, maxiter, tol) &
       bind(c)
     real(c_double), intent(in) :: a(:, :), b(:)
@@ -45,7 +46,7 @@ contains
     buf(:, 1) = x
     cur = 1
 
-    jacobi_coarray = maxiter
+    jacobi_coarray = -1   ! until converged
     do it = 1, maxiter
       ! Flip-flop index: cur and nxt alternate between 1 and 2, so each
       ! iteration reads buf(:, cur) and writes buf(:, nxt).
