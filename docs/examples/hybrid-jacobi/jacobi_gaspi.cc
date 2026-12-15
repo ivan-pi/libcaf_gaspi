@@ -17,18 +17,23 @@
 #include <cstdio>
 #include <cstring>
 
+/* Evaluate CALL, a GASPI procedure; unless it succeeds, report it and
+   return -1 from the calling function.  */
+#define CHECK(call)                                                           \
+  do                                                                          \
+    {                                                                         \
+      if (const gaspi_return_t check_ret_ = (call);                           \
+          check_ret_ != GASPI_SUCCESS)                                        \
+        {                                                                     \
+          std::fprintf (stderr, "%s:%d: %s: %s\n", __FILE__, __LINE__, #call, \
+                        gaspi_error_str (check_ret_));                        \
+          return -1;                                                          \
+        }                                                                     \
+    }                                                                         \
+  while (0)
+
 namespace
 {
-
-/* Report a failed GASPI call; return true if it failed.  */
-[[nodiscard]] bool
-failed (gaspi_return_t ret, const char *what)
-{
-  if (ret == GASPI_SUCCESS)
-    return false;
-  std::fprintf (stderr, "jacobi_gaspi: %s: %s\n", what, gaspi_error_str (ret));
-  return true;
-}
 
 /* A notification value carries the iteration number (so that the
    receiver can check it) and whether the sender's block has converged.
@@ -38,19 +43,6 @@ encode (int iteration, bool converged)
 {
   return (static_cast<gaspi_notification_t> (iteration + 1) << 1)
          | (converged ? 1U : 0U);
-}
-
-/* Bind BUF (N doubles, allocated by the caller) to a new segment on all
-   ranks.  libcaf_gaspi creates all of its own segments while it starts
-   up, so the first free ID is the same on every rank.  */
-[[nodiscard]] bool
-bind_segment (double *buf, int n, gaspi_segment_id_t *id)
-{
-  if (failed (gaspi_segment_avail_local (id), "gaspi_segment_avail_local"))
-    return false;
-  return !failed (gaspi_segment_use (*id, buf, n * sizeof (double),
-                                     GASPI_GROUP_ALL, GASPI_BLOCK, 0),
-                  "gaspi_segment_use");
 }
 
 } // namespace
@@ -71,24 +63,29 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
 {
   gaspi_rank_t me = 0;
   gaspi_rank_t nranks = 0;
-  if (failed (gaspi_proc_rank (&me), "gaspi_proc_rank")
-      || failed (gaspi_proc_num (&nranks), "gaspi_proc_num"))
-    return -1;
+  CHECK (gaspi_proc_rank (&me));
+  CHECK (gaspi_proc_num (&nranks));
 
   /* The application memory becomes the segments (section 4.5): no copy
-     into and out of GASPI memory.  */
+     into and out of GASPI memory.  Each segment gets the first free
+     ID from gaspi_segment_avail_local: libcaf_gaspi creates all of its
+     own segments while it starts up, so the first free ID is the same
+     on every rank.  */
+  double *buf[2] = { x, xnew };
   gaspi_segment_id_t seg[2];
-  if (!bind_segment (x, n, &seg[0]) || !bind_segment (xnew, n, &seg[1]))
-    return -1;
+  for (int k = 0; k < 2; ++k)
+    {
+      CHECK (gaspi_segment_avail_local (&seg[k]));
+      CHECK (gaspi_segment_use (seg[k], buf[k], n * sizeof (double),
+                                GASPI_GROUP_ALL, GASPI_BLOCK, 0));
+    }
 
   /* A queue of our own: libcaf_gaspi uses queues 0 and 1.  */
   gaspi_queue_id_t queue = 0;
-  if (failed (gaspi_queue_create (&queue, GASPI_BLOCK), "gaspi_queue_create"))
-    return -1;
+  CHECK (gaspi_queue_create (&queue, GASPI_BLOCK));
 
   const auto bytes = static_cast<gaspi_size_t> (nrows) * sizeof (double);
   const auto block = static_cast<gaspi_offset_t> (offset) * sizeof (double);
-  double *buf[2] = { x, xnew };
   int from = 0;
   int iteration = 0;
   bool done = false;
@@ -116,12 +113,9 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
          Notification ID = sender's rank.  */
       const gaspi_notification_t value = encode (iteration, converged);
       for (gaspi_rank_t dest = 0; dest < nranks; ++dest)
-        if (dest != me
-            && failed (gaspi_write_notify (seg[to], block, dest, seg[to],
-                                           block, bytes, me, value, queue,
-                                           GASPI_BLOCK),
-                       "gaspi_write_notify"))
-          return -1;
+        if (dest != me)
+          CHECK (gaspi_write_notify (seg[to], block, dest, seg[to], block,
+                                     bytes, me, value, queue, GASPI_BLOCK));
 
       /* Wait for the blocks of all other ranks, first come first
          served.  The iteration has converged when every block has.  */
@@ -129,12 +123,8 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
         {
           gaspi_notification_id_t id = 0;
           gaspi_notification_t got = 0;
-          if (failed (
-                  gaspi_notify_waitsome (seg[to], 0, nranks, &id, GASPI_BLOCK),
-                  "gaspi_notify_waitsome")
-              || failed (gaspi_notify_reset (seg[to], id, &got),
-                         "gaspi_notify_reset"))
-            return -1;
+          CHECK (gaspi_notify_waitsome (seg[to], 0, nranks, &id, GASPI_BLOCK));
+          CHECK (gaspi_notify_reset (seg[to], id, &got));
           if ((got >> 1) != (value >> 1))
             {
               std::fprintf (stderr,
@@ -158,11 +148,10 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
      iteration (all saw the same convergence flags) and has received
      all notifications of it, so nobody writes to our segments any
      more: deleting them needs no barrier.  */
-  if (failed (gaspi_wait (queue, GASPI_BLOCK), "gaspi_wait")
-      || failed (gaspi_queue_delete (queue), "gaspi_queue_delete")
-      || failed (gaspi_segment_delete (seg[0]), "gaspi_segment_delete")
-      || failed (gaspi_segment_delete (seg[1]), "gaspi_segment_delete"))
-    return -1;
+  CHECK (gaspi_wait (queue, GASPI_BLOCK));
+  CHECK (gaspi_queue_delete (queue));
+  CHECK (gaspi_segment_delete (seg[0]));
+  CHECK (gaspi_segment_delete (seg[1]));
 
   if (from != 0)
     std::memcpy (x, xnew, static_cast<std::size_t> (n) * sizeof (double));

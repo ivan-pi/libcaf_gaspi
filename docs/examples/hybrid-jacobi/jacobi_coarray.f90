@@ -14,24 +14,29 @@ contains
   ! Solve A x = b with at most MAXITER Jacobi iterations, until the
   ! largest change of any component is below TOL.
   !
-  ! This image owns rows OFFSET + 1 .. OFFSET + NROWS: column k of A is
-  ! row OFFSET + k (so C passes the rows row by row), B holds their
+  ! This image owns rows OFFSET + 1 .. OFFSET + SIZE(A, 2): column k of
+  ! A is row OFFSET + k (so C passes the rows row by row), B holds their
   ! right-hand sides.  X (the same on every image) is the start vector
-  ! and receives the result.  Must be called by all images of the
-  ! current team.  Returns the number of iterations.
-  integer(c_int) function jacobi_coarray(n, nrows, offset, a, b, x, &
-      maxiter, tol) bind(c)
-    integer(c_int), value :: n, nrows, offset, maxiter
-    real(c_double), intent(in) :: a(n, nrows), b(nrows)
-    real(c_double), intent(inout) :: x(n)
+  ! and receives the result.  From C, A, B and X are C descriptors
+  ! (CFI_cdesc_t, ISO_Fortran_binding.h).  Must be called by all images
+  ! of the current team.  Returns the number of iterations.
+  integer(c_int) function jacobi_coarray(a, b, x, offset, maxiter, tol) &
+      bind(c)
+    real(c_double), intent(in) :: a(:, :), b(:)
+    real(c_double), intent(inout) :: x(:)
+    integer(c_int), value :: offset, maxiter
     real(c_double), value :: tol
 
     ! Two copies of the vector on every image: read one, write the
     ! other, then swap (the two GASPI segments of the original).
     real(c_double), allocatable :: buf(:, :)[:]
     real(c_double) :: change, d
-    integer :: me, np, img, cur, nxt, it, i, k, lo, hi
+    integer :: n, nrows, me, np, img, cur, nxt, it, i, k, lo, hi
 
+    n = size(x)
+    nrows = size(a, 2)
+    if (size(a, 1) /= n .or. size(b) /= nrows) &
+        error stop 'jacobi_coarray: shape mismatch'
     me = this_image()
     np = num_images()
     lo = offset + 1

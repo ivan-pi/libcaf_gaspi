@@ -21,6 +21,15 @@ target_compile_options(jacobi_gaspi_main PRIVATE
   $<$<COMPILE_LANGUAGE:Fortran>:-fcoarray=lib>)
 target_include_directories(jacobi_gaspi_main SYSTEM PRIVATE
   ${GPI2_INCLUDE_DIRS})
+# gaspi_main.cc builds C descriptors with gfortran's
+# ISO_Fortran_binding.h, which g++ finds by itself but Clang does not.
+execute_process(
+  COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=ISO_Fortran_binding.h
+  OUTPUT_VARIABLE cfi_header OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(IS_ABSOLUTE "${cfi_header}")
+  get_filename_component(cfi_dir "${cfi_header}" DIRECTORY)
+  target_include_directories(jacobi_gaspi_main SYSTEM PRIVATE ${cfi_dir})
+endif()
 target_link_libraries(jacobi_gaspi_main PRIVATE caf_gaspi
   ${GPI2_LIBRARY_SELECTED} m)
 set_target_properties(jacobi_gaspi_main PROPERTIES

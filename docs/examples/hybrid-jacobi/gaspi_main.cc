@@ -18,6 +18,7 @@
 
 #include <GASPI.h>
 #include <GASPI_Ext.h>
+#include <ISO_Fortran_binding.h>
 
 #include <cmath>
 #include <cstddef>
@@ -27,23 +28,40 @@
 
 extern "C"
 {
-  /* jacobi_coarray.f90 */
-  int jacobi_coarray (int n, int nrows, int offset, const double *a,
-                      const double *b, double *x, int maxiter, double tol);
+  /* jacobi_coarray.f90.  A (rank 2), B and X (rank 1) are descriptors
+     of assumed-shape arrays.  */
+  int jacobi_coarray (const CFI_cdesc_t *a, const CFI_cdesc_t *b,
+                      CFI_cdesc_t *x, int offset, int maxiter, double tol);
 }
+
+/* Evaluate CALL, a GASPI procedure; unless it succeeds, report it and
+   end all images.  */
+#define CHECK(call)                                                           \
+  do                                                                          \
+    {                                                                         \
+      if (const gaspi_return_t check_ret_ = (call);                           \
+          check_ret_ != GASPI_SUCCESS)                                        \
+        {                                                                     \
+          std::fprintf (stderr, "%s:%d: %s: %s\n", __FILE__, __LINE__, #call, \
+                        gaspi_error_str (check_ret_));                        \
+          caf::error_stop (1);                                                \
+        }                                                                     \
+    }                                                                         \
+  while (0)
 
 namespace
 {
 
-/* Call a GASPI procedure; on failure, report and end all images.  */
+/* Describe the contiguous array of type double at BASE with extents
+   EXTENTS (Fortran order: the first extent varies fastest).  */
+template <CFI_rank_t Rank>
 void
-check (gaspi_return_t ret, const char *what)
+describe (CFI_cdesc_t *desc, double *base, const CFI_index_t (&extents)[Rank])
 {
-  if (ret == GASPI_SUCCESS)
-    return;
-  std::fprintf (stderr, "jacobi_gaspi_main: %s: %s\n", what,
-                gaspi_error_str (ret));
-  caf::error_stop (1);
+  if (CFI_establish (desc, base, CFI_attribute_other, CFI_type_double,
+                     sizeof (double), Rank, extents)
+      != CFI_SUCCESS)
+    caf::error_stop (1);
 }
 
 /* First row (0-based) of rank R of NP, for N rows.  */
@@ -83,8 +101,8 @@ main (int argc, char **argv)
 
   gaspi_rank_t rank = 0;
   gaspi_rank_t nranks = 0;
-  check (gaspi_proc_rank (&rank), "gaspi_proc_rank");
-  check (gaspi_proc_num (&nranks), "gaspi_proc_num");
+  CHECK (gaspi_proc_rank (&rank));
+  CHECK (gaspi_proc_num (&nranks));
   const int me = rank;
   const int np = nranks;
   const int n = argc > 1 ? std::stoi (argv[1]) : 480;
@@ -106,20 +124,19 @@ main (int argc, char **argv)
      the whole system, whose first rows are its own.  */
   const std::size_t local_rows = me == 0 ? un : nrows;
   gaspi_segment_id_t seg = 0;
-  check (gaspi_segment_avail_local (&seg), "gaspi_segment_avail_local");
-  check (gaspi_segment_create (seg, (local_rows * un + local_rows + un) * d,
+  CHECK (gaspi_segment_avail_local (&seg));
+  CHECK (gaspi_segment_create (seg, (local_rows * un + local_rows + un) * d,
                                GASPI_GROUP_ALL, GASPI_BLOCK,
-                               GASPI_MEM_UNINITIALIZED),
-         "gaspi_segment_create");
+                               GASPI_MEM_UNINITIALIZED));
   gaspi_pointer_t base = nullptr;
-  check (gaspi_segment_ptr (seg, &base), "gaspi_segment_ptr");
+  CHECK (gaspi_segment_ptr (seg, &base));
   auto *const a = static_cast<double *> (base);
   double *const b = a + local_rows * un;
   double *const x = b + local_rows;
 
   /* A queue of our own: libcaf_gaspi uses queues 0 and 1.  */
   gaspi_queue_id_t queue = 0;
-  check (gaspi_queue_create (&queue, GASPI_BLOCK), "gaspi_queue_create");
+  CHECK (gaspi_queue_create (&queue, GASPI_BLOCK));
 
   /* Distribute: one write_list_notify of three pieces per rank.  */
   if (me == 0)
@@ -137,25 +154,34 @@ main (int argc, char **argv)
           gaspi_offset_t to[3]
               = { 0, rrows * un * d, (rrows * un + rrows) * d };
           gaspi_size_t size[3] = { rrows * un * d, rrows * d, un * d };
-          check (gaspi_write_list_notify (
-                     3, segs, from, static_cast<gaspi_rank_t> (r), segs, to,
-                     size, seg, 0, 1, queue, GASPI_BLOCK),
-                 "gaspi_write_list_notify");
+          CHECK (gaspi_write_list_notify (
+              3, segs, from, static_cast<gaspi_rank_t> (r), segs, to, size,
+              seg, 0, 1, queue, GASPI_BLOCK));
         }
     }
   else
     {
       gaspi_notification_id_t id = 0;
       gaspi_notification_t value = 0;
-      check (gaspi_notify_waitsome (seg, 0, 1, &id, GASPI_BLOCK),
-             "gaspi_notify_waitsome");
-      check (gaspi_notify_reset (seg, id, &value), "gaspi_notify_reset");
+      CHECK (gaspi_notify_waitsome (seg, 0, 1, &id, GASPI_BLOCK));
+      CHECK (gaspi_notify_reset (seg, id, &value));
     }
 
-  /* The coarray section works on the segment's memory in place.  */
+  /* The coarray section works on the segment's memory in place; C
+     descriptors give it the shapes.  The rows of A are its columns.  */
+  const auto cn = static_cast<CFI_index_t> (n);
+  const auto crows = static_cast<CFI_index_t> (nrows);
+  CFI_CDESC_T (2) a_desc;
+  CFI_CDESC_T (1) b_desc;
+  CFI_CDESC_T (1) x_desc;
+  auto *const ad = reinterpret_cast<CFI_cdesc_t *> (&a_desc);
+  auto *const bd = reinterpret_cast<CFI_cdesc_t *> (&b_desc);
+  auto *const xd = reinterpret_cast<CFI_cdesc_t *> (&x_desc);
+  describe (ad, a, { cn, crows });
+  describe (bd, b, { crows });
+  describe (xd, x, { cn });
   const int iters
-      = jacobi_coarray (n, static_cast<int> (nrows), static_cast<int> (lo), a,
-                        b, x, maxiter, 1e-12);
+      = jacobi_coarray (ad, bd, xd, static_cast<int> (lo), maxiter, 1e-12);
 
   /* Every image holds the whole solution; check its own rows and take
      the maximum over all ranks.  The exact solution is all ones.  */
@@ -163,18 +189,17 @@ main (int argc, char **argv)
   for (std::size_t i = lo; i < lo + nrows; ++i)
     err = std::fmax (err, std::fabs (x[i] - 1.0));
   double maxerr = 0.0;
-  check (gaspi_allreduce (&err, &maxerr, 1, GASPI_OP_MAX, GASPI_TYPE_DOUBLE,
-                          GASPI_GROUP_ALL, GASPI_BLOCK),
-         "gaspi_allreduce");
+  CHECK (gaspi_allreduce (&err, &maxerr, 1, GASPI_OP_MAX, GASPI_TYPE_DOUBLE,
+                          GASPI_GROUP_ALL, GASPI_BLOCK));
   if (me == 0)
     std::printf ("n = %d, images = %d, iterations = %d, max error = %9.2e\n",
                  n, np, iters, maxerr);
 
   /* Rank 0's writes were received before the coarray section began, so
      local completion is all that is left before deleting.  */
-  check (gaspi_wait (queue, GASPI_BLOCK), "gaspi_wait");
-  check (gaspi_queue_delete (queue), "gaspi_queue_delete");
-  check (gaspi_segment_delete (seg), "gaspi_segment_delete");
+  CHECK (gaspi_wait (queue, GASPI_BLOCK));
+  CHECK (gaspi_queue_delete (queue));
+  CHECK (gaspi_segment_delete (seg));
 
   return iters < maxiter && maxerr <= 1e-9 ? 0 : 1;
 } /* caf's destructor stops the runtime and GASPI.  */
