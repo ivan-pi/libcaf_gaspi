@@ -14,7 +14,9 @@ builds.
   The patch copies the TCP port and places the allgather ports at
   `sn_port + 512`.  libcaf_gaspi sets both from `CAF_GASPI_PORT`, which
   `cafrun` chooses.  Without the patch everything works, but only one
-  job per host can run at a time.  To be proposed upstream.
+  job per host can run at a time.  To be proposed upstream, together
+  with an environment variable for the port base
+  (`docs/gpi2-port-proposal.md`).
 - `gpi2-1.8.0-tcp-wc-leak.patch`: the TCP device allocates a work
   completion (`malloc` in `_tcp_dev_post_wc`) for every completed
   operation and never frees it (`tcp_dev_return_wc` copies it out of the

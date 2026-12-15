@@ -28,6 +28,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <GASPI_Ext.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -181,24 +182,10 @@ void
 init_gaspi ()
 {
   setup_standalone_environment ();
-  /* GPI-2 listens on fixed ports.  With
-     patches/gpi2-1.8.0-configurable-ports.patch they are, relative to
-     base = sn_port: [base, base + 512) for the control network,
-     [base + 512, base + 768) for its allgather and, with the TCP
-     device, tcp.port + local rank.  We put the TCP ports at
-     [base + 768, base + 1024).  cafrun picks a free base per job so
-     that several jobs can run on one host at the same time.  */
-  const char *const port = std::getenv ("CAF_GASPI_PORT");
-  if (port != nullptr)
-    {
-      const auto base
-          = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
-      gaspi_config_t config;
-      CAF_GASPI_CHECK (gaspi_config_get (&config));
-      config.sn_port = base;
-      config.dev_config.params.tcp.port = base + 768;
-      CAF_GASPI_CHECK (gaspi_config_set (config));
-    }
+  if (const auto ret = static_cast<gaspi_return_t> (caf_gaspi_configure ());
+      ret != GASPI_SUCCESS)
+    fatal ("cannot configure GASPI (CAF_GASPI_PORT=%s): %s",
+           std::getenv ("CAF_GASPI_PORT"), gaspi_error_str (ret));
   CAF_GASPI_CHECK (gaspi_proc_init (GASPI_BLOCK));
 }
 
@@ -237,6 +224,35 @@ announce_stop (bool quiet, const char *prefix, const char *string, size_t len)
 } // namespace caf_gaspi
 
 using namespace caf_gaspi;
+
+/* GPI-2 listens on fixed ports.  With
+   patches/gpi2-1.8.0-configurable-ports.patch they are, relative to
+   base = sn_port: [base, base + 512) for the control network,
+   [base + 512, base + 768) for its allgather and, with the TCP device,
+   tcp.port + local rank (the other devices use no ports of their own).
+   We put the TCP ports at [base + 768, base + 1024).  cafrun picks a
+   free base per job (CAF_GASPI_PORT) so that several jobs can run on
+   one host at the same time.  */
+extern "C" int
+caf_gaspi_configure (void)
+{
+  const char *const port = std::getenv ("CAF_GASPI_PORT");
+  if (port == nullptr)
+    return GASPI_SUCCESS;
+  char *end = nullptr;
+  errno = 0;
+  const unsigned long base = std::strtoul (port, &end, 10);
+  if (errno != 0 || end == port || *end != '\0' || base < 1024
+      || base > 65536 - 1024)
+    return GASPI_ERR_CONFIG;
+  gaspi_config_t config;
+  if (const gaspi_return_t ret = gaspi_config_get (&config);
+      ret != GASPI_SUCCESS)
+    return ret;
+  config.sn_port = static_cast<gaspi_uint> (base);
+  config.dev_config.params.tcp.port = static_cast<gaspi_uint> (base + 768);
+  return gaspi_config_set (config);
+}
 
 void
 caf_gaspi::start_runtime ()

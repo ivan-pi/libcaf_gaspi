@@ -16,6 +16,7 @@
 
 #include <GASPI.h>
 #include <GASPI_Ext.h>
+#include <libcaf_gaspi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -49,24 +50,6 @@ extern "C"
 
 namespace
 {
-
-/* cafrun gives every job its own GPI-2 port range (CAF_GASPI_PORT, see
-   src/init.cc), so that jobs on one host do not collide.  libcaf_gaspi
-   applies it when it initialises GASPI itself; a program that
-   initialises GASPI has to do the same.  */
-void
-apply_cafrun_ports ()
-{
-  const char *const port = std::getenv ("CAF_GASPI_PORT");
-  if (port == nullptr)
-    return;
-  const auto base = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
-  gaspi_config_t config;
-  CHECK (gaspi_config_get (&config));
-  config.sn_port = base;
-  config.dev_config.params.tcp.port = base + 768;
-  CHECK (gaspi_config_set (config));
-}
 
 /* The rows of rank R of NP, for N rows: first (0-based) and count.  */
 struct row_block
@@ -117,7 +100,9 @@ build_rows (long n, long lo, long nrows, double *ablock, double *b)
 int
 main (int argc, char **argv)
 {
-  apply_cafrun_ports ();
+  /* cafrun's port range for this job, so that jobs on one host do not
+     collide (libcaf_gaspi.h).  */
+  CHECK (static_cast<gaspi_return_t> (caf_gaspi_configure ()));
   CHECK (gaspi_proc_init (GASPI_BLOCK));
 
   gaspi_rank_t rank = 0;

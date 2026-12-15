@@ -64,5 +64,6 @@ install(TARGETS caf_gaspi
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES ${PROJECT_SOURCE_DIR}/include/libcaf.h
+  ${PROJECT_SOURCE_DIR}/include/libcaf_gaspi.h
   ${PROJECT_SOURCE_DIR}/include/gfc_descriptor.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/libcaf_gaspi)
