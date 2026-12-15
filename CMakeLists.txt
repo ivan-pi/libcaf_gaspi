@@ -65,6 +65,11 @@ endif()
 get_filename_component(GPI2_LIBDIR "${GPI2_LIBRARY_SELECTED}" DIRECTORY)
 find_program(GASPI_RUN gaspi_run HINTS ${GPI2_PREFIX}/bin)
 message(STATUS "GPI-2 ${GPI2_VERSION}: ${GPI2_LIBRARY_SELECTED}")
+# Installed libraries keep the RUNPATH to GPI-2 (and any other library
+# linked from outside the system directories).  A program's own RUNPATH
+# does not apply to the libraries it loads, so without this an installed
+# libcaf_gaspi.so cannot find libGPI2.so.0 unless LD_LIBRARY_PATH is set.
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
 
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR})
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR})

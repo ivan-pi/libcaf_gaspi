@@ -89,12 +89,14 @@ caf_test(get_put_array)
 caf_test(alloc_coarray_access)
 caf_test(derived_type_access)
 caf_test(sync_images)
+caf_test(co_scan_tree)
 # libcaf_shmem 16.2 does not report STAT_LOCKED when an image locks a
 # lock it already holds, and then hangs.
 caf_test(locks_critical SHMEM_BROKEN_FROM 1)
 caf_test(events)
 caf_test(atomics)
 caf_test(atomic_lanes)
+caf_test(atomic_neighbour IMAGES 2 4)
 caf_test(collectives)
 # libcaf_shmem 16.2 breaks F2023 16.9.167 cases (ii) and (iv).
 caf_test(random_init SHMEM_BROKEN_FROM 1)
@@ -113,6 +115,9 @@ caf_test(collective_failed GASPI_ONLY IMAGES 4 7)
 # libcaf_shmem 16.2 supports only integer and real(4/8) in CO_SUM,
 # CO_MIN and CO_MAX.
 caf_test(collectives_more_types GASPI_ONLY)
+# libcaf_shmem 16.2 calls a COMPLEX or INTEGER(16) CO_REDUCE operation as
+# if it returned a pointer.
+caf_test(co_reduce_types SHMEM_BROKEN_FROM 2)
 caf_test(broadcast_alloc_comp GASPI_ONLY)
 caf_test(failed_holder GASPI_ONLY IMAGES 3 4 7)
 caf_test(critical_teams IMAGES 2 4)
@@ -128,6 +133,13 @@ caf_test(barrier_failed GASPI_ONLY IMAGES 4 7)
 add_test(NAME hello.standalone COMMAND $<TARGET_FILE:hello>)
 set_tests_properties(hello.standalone PROPERTIES TIMEOUT 60
   PASS_REGULAR_EXPRESSION "Hello from image 1 of 1")
+
+# Build and run a program with the installed caf and cafrun.
+add_test(NAME install_check
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/install_check.sh ${PROJECT_BINARY_DIR}
+          ${GPI2_LIBDIR} ${CMAKE_CURRENT_SOURCE_DIR}/fortran/hello.f90)
+set_tests_properties(install_check PROPERTIES TIMEOUT 120 PROCESSORS 2
+  PASS_REGULAR_EXPRESSION "Hello from image 2 of 2")
 
 # The optional introspection module.
 if(TARGET caf_gaspi_info)

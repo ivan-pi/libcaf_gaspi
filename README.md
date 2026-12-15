@@ -145,3 +145,6 @@ The portable Fortran test programs (`tests/fortran`, `tests/prif`) and
 the compiler bug reproducers (`docs/compiler-issues/reproducers`) are
 under the BSD 3-Clause license (see the `LICENSE` file in each
 directory), so other coarray implementations can use them too.
+`tests/fortran/co_scan_tree.f90` is adapted from Neil N. Carlson's
+coarray-collectives and stays under its MIT license
+(`tests/fortran/LICENSE.coarray-collectives`).
