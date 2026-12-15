@@ -71,19 +71,19 @@ apply_cafrun_ports ()
 /* The rows of rank R of NP, for N rows: first (0-based) and count.  */
 struct row_block
 {
-  long lo;
-  long nrows;
+  int lo;
+  int nrows;
 };
 
 [[nodiscard]] row_block
-rows_of (long r, long n, long np)
+rows_of (int r, int n, int np)
 {
   return { r * n / np, (r + 1) * n / np - r * n / np };
 }
 
 /* Size in bytes of K doubles, for segment sizes and offsets.  */
 [[nodiscard]] constexpr gaspi_size_t
-doubles (long k)
+doubles (int k)
 {
   return static_cast<gaspi_size_t> (k) * sizeof (double);
 }
@@ -92,19 +92,19 @@ doubles (long k)
    diagonally dominant matrix, as an NROWS x N column-major block
    ABLOCK, and their right-hand sides B = A * (1, ..., 1).  */
 void
-build_rows (long n, long lo, long nrows, double *ablock, double *b)
+build_rows (int n, int lo, int nrows, double *ablock, double *b)
 {
   /* a (i, j) is matrix element (i, j), with I the global row number.  */
-  const auto a = [ablock, nrows, lo] (long i, long j) -> double & {
+  const auto a = [ablock, nrows, lo] (int i, int j) -> double & {
     return ablock[(i - lo) + j * nrows];
   };
-  for (long j = 0; j < n; ++j)
-    for (long i = lo; i < lo + nrows; ++i)
-      a (i, j) = 1.0 / static_cast<double> (1 + std::abs (i - j));
-  for (long i = lo; i < lo + nrows; ++i)
+  for (int j = 0; j < n; ++j)
+    for (int i = lo; i < lo + nrows; ++i)
+      a (i, j) = 1.0 / (1 + std::abs (i - j));
+  for (int i = lo; i < lo + nrows; ++i)
     {
       double off = 0.0;
-      for (long j = 0; j < n; ++j)
+      for (int j = 0; j < n; ++j)
         if (j != i)
           off += a (i, j);
       a (i, i) = 2 * off;
@@ -124,19 +124,21 @@ main (int argc, char **argv)
   gaspi_rank_t nranks = 0;
   CHECK (gaspi_proc_rank (&rank));
   CHECK (gaspi_proc_num (&nranks));
-  const long me = rank;
-  const long np = nranks;
-  const long n = argc > 1 ? std::stol (argv[1]) : 480;
+  const int me = rank;
+  const int np = nranks;
+  const int n = argc > 1 ? std::stoi (argv[1]) : 480;
   /* Solver settings, the same as in fortran_main.f90: at most MAXITER
      iterations, until no component changes by more than TOL; the run
      passes if max |x - 1| <= MAX_ERROR.  */
   constexpr int maxiter = 1000;
   constexpr double tol = 1e-12;
   constexpr double max_error = 1e-9;
-  if (n < np)
+  /* Counts are int, so n * n must fit in one.  */
+  if (n < np || n > 46340)
     {
       if (me == 0)
-        std::fprintf (stderr, "n must be at least the number of ranks\n");
+        std::fprintf (stderr, "n must be between the number of ranks and "
+                              "46340\n");
       CHECK (gaspi_proc_term (GASPI_BLOCK));
       return 1;
     }
@@ -147,7 +149,7 @@ main (int argc, char **argv)
      in this order.  Rank 0 holds the whole system: the blocks of all
      ranks one after another, so its own block comes first and the
      block of rank r starts at element LO (r) * N.  */
-  const long local_rows = me == 0 ? n : nrows;
+  const int local_rows = me == 0 ? n : nrows;
   constexpr gaspi_segment_id_t seg = 0;
   CHECK (gaspi_segment_create (seg, doubles (local_rows * n + local_rows + n),
                                GASPI_GROUP_ALL, GASPI_BLOCK,
@@ -155,7 +157,7 @@ main (int argc, char **argv)
   gaspi_pointer_t base = nullptr;
   CHECK (gaspi_segment_ptr (seg, &base));
   auto *const a = static_cast<double *> (base);
-  double *const b = a + local_rows * n;
+  double *const b = a + std::ptrdiff_t{ local_rows } * n;
   double *const x = b + local_rows;
   constexpr gaspi_queue_id_t queue = 0;
 
@@ -163,10 +165,10 @@ main (int argc, char **argv)
   if (me == 0)
     {
       std::fill_n (x, n, 0.0);
-      for (long r = 0; r < np; ++r)
+      for (int r = 0; r < np; ++r)
         {
           const auto [rlo, rrows] = rows_of (r, n, np);
-          build_rows (n, rlo, rrows, a + rlo * n, b + rlo);
+          build_rows (n, rlo, rrows, a + std::ptrdiff_t{ rlo } * n, b + rlo);
           if (r == 0)
             continue;
           gaspi_segment_id_t segs[3] = { seg, seg, seg };
@@ -205,7 +207,7 @@ main (int argc, char **argv)
       const cfi::view av (a, nrows, n);
       const cfi::view bv (b, nrows);
       cfi::view xv (x, n);
-      iters = jacobi_coarray (av, bv, xv, static_cast<int> (lo), maxiter, tol);
+      iters = jacobi_coarray (av, bv, xv, lo, maxiter, tol);
     }
   } /* Stops the coarray runtime (after all images got here) and removes
        its segments and queues; GASPI stays up.  */
@@ -213,13 +215,13 @@ main (int argc, char **argv)
   /* Every rank holds the whole solution; check its own rows and take
      the maximum over all ranks.  The exact solution is all ones.  */
   double err = 0.0;
-  for (long i = lo; i < lo + nrows; ++i)
+  for (int i = lo; i < lo + nrows; ++i)
     err = std::fmax (err, std::fabs (x[i] - 1.0));
   double maxerr = 0.0;
   CHECK (gaspi_allreduce (&err, &maxerr, 1, GASPI_OP_MAX, GASPI_TYPE_DOUBLE,
                           GASPI_GROUP_ALL, GASPI_BLOCK));
   if (me == 0)
-    std::printf ("n = %ld, images = %ld, iterations = %d, max error = %9.2e\n",
+    std::printf ("n = %d, images = %d, iterations = %d, max error = %9.2e\n",
                  n, np, iters, maxerr);
 
   CHECK (gaspi_segment_delete (seg));
