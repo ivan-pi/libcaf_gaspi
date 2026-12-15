@@ -1,8 +1,8 @@
 ! SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
 !
 ! Scenario 2, coarray section: Jacobi iterations with coarrays, called
-! from a C++ GASPI program (gaspi_main.cc).  Standard Fortran 2018; nothing in here
-! is specific to libcaf_gaspi.
+! from a C++ GASPI program (gaspi_main.cc).  Standard Fortran 2018;
+! nothing in here is specific to libcaf_gaspi.
 module jacobi_coarray_m
   use, intrinsic :: iso_c_binding, only: c_int, c_double
   implicit none
@@ -14,17 +14,17 @@ contains
   ! Solve A x = b with at most MAXITER Jacobi iterations, until the
   ! largest change of any component is below TOL.
   !
-  ! This image owns rows OFFSET + 1 .. OFFSET + SIZE(A, 2).  A and B
-  ! are indexed by global row number: column i of A is row i (so C
-  ! passes the rows row by row), B(i) its right-hand side.  X (the same on every image) is the start vector
-  ! and receives the result.  From C, A, B and X are C descriptors
+  ! This image owns rows OFFSET + 1 .. OFFSET + SIZE(A, 1).  A and B
+  ! are indexed by global row number: A(i, j) is matrix element (i, j),
+  ! B(i) the right-hand side of row i.  X (the same on every image) is
+  ! the start vector and receives the result.  From C, A, B and X are C descriptors
   ! (CFI_cdesc_t, ISO_Fortran_binding.h).  Must be called by all images
   ! of the current team.  Returns the number of iterations, or -1 if
   ! the iterations did not converge within MAXITER.
   integer(c_int) function jacobi_coarray(a, b, x, offset, maxiter, tol) &
       bind(c)
     integer(c_int), value :: offset, maxiter
-    real(c_double), intent(in) :: a(:, offset + 1:), b(offset + 1:)
+    real(c_double), intent(in) :: a(offset + 1:, :), b(offset + 1:)
     real(c_double), intent(inout) :: x(:)
     real(c_double), value :: tol
 
@@ -35,9 +35,9 @@ contains
     integer :: n, me, np, img, cur, nxt, it, i, lo, hi
 
     n = size(x)
-    lo = lbound(a, 2)
-    hi = ubound(a, 2)
-    if (size(a, 1) /= n .or. ubound(b, 1) /= hi) &
+    lo = lbound(a, 1)
+    hi = ubound(a, 1)
+    if (size(a, 2) /= n .or. ubound(b, 1) /= hi) &
         error stop 'jacobi_coarray: shape mismatch'
     me = this_image()
     np = num_images()
@@ -51,7 +51,7 @@ contains
       ! iteration reads buf(:, cur) and writes buf(:, nxt).
       nxt = 3 - cur
       do i = lo, hi
-        d = b(i) - dot_product(a(:, i), buf(:, cur)) + a(i, i) * buf(i, cur)
+        d = b(i) - dot_product(a(i, :), buf(:, cur)) + a(i, i) * buf(i, cur)
         buf(i, nxt) = d / a(i, i)
       end do
       change = maxval(abs(buf(lo:hi, nxt) - buf(lo:hi, cur)))

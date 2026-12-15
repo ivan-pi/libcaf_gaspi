@@ -27,6 +27,9 @@ A x = b with A symmetric and strictly diagonally dominant
 (a_ij = 1/(1+|i-j|), a_ii = twice the sum of the off-diagonal terms of
 row i) and b = A·(1, …, 1), so the exact solution is all ones. Rows are
 distributed in contiguous blocks; every image keeps a full copy of x.
+Each block of A is an nrows × n column-major array, in Fortran and in
+C++ alike, indexed by global row number (`a(lo:hi, n)` in Fortran, an
+accessor lambda `a (i, j)` in C++).
 In scenario 1 every image builds its own rows; in scenario 2 rank 0
 builds the system and scatters it with GASPI, as the guide does with
 MPI. Each
@@ -72,9 +75,10 @@ iterations to a coarray procedure:
   as libcaf_gaspi does when it initialises GASPI itself, so that
   several jobs can share a host.
 - **Distribution (GASPI).** Rank 0 builds the whole system in its
-  segment and sends every other rank its rows of A, their right-hand
-  sides and the start vector with one `gaspi_write_list_notify` (the
-  guide's `MPI_Scatterv` and `MPI_Bcast`). The other ranks wait for that
+  segment, as the column-major blocks of all ranks one after another,
+  and sends every other rank its block of A, the right-hand sides and
+  the start vector with one `gaspi_write_list_notify` (the guide's
+  `MPI_Scatterv` and `MPI_Bcast`). The other ranks wait for that
   notification. Segment sizes differ per rank (rank 0 holds everything).
 - **Iterations (coarrays).** A block holding a `caf::runtime` object
   (`caf_runtime.h`) is the coarray section: its constructor calls
@@ -88,9 +92,10 @@ iterations to a coarray procedure:
   [fcpp](https://github.com/ivan-pi/fcpp)) that builds the C descriptor
   with `CFI_establish` (`ISO_Fortran_binding.h`) and converts to
   `CFI_cdesc_t *`. A deduction guide takes the type from the pointer
-  and the rank from the number of extents: `cfi::view av (a, n, nrows)`. It puts its block into the other images' copy with
-  a coindexed assignment, then runs `SYNC ALL` and `CO_MAX` of the local change. A two-column
-  coarray `buf(n, 2)[*]` provides the double buffering, so one
+  and the rank from the number of extents: `cfi::view av (a, nrows, n)`.
+  `jacobi_coarray` puts its block into the other images' copy with a
+  coindexed assignment, then runs `SYNC ALL` and `CO_MAX` of the local
+  change. A two-column coarray `buf(n, 2)[*]` provides the double buffering, so one
   `SYNC ALL` per iteration is enough.
 - **Check (GASPI).** `gaspi_allreduce` (`GASPI_OP_MAX`) of the error on
   each rank's rows.

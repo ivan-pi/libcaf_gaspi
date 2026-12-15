@@ -6,8 +6,9 @@
      cfi::view xv (x, n);                // real(c_double) :: x(:)
      fortran_procedure (xv);             // takes CFI_cdesc_t *
 
-   The extents are given in Fortran order (the first varies fastest), so
-   a row-major C array a[m][n] is the Fortran array a(n, m).  */
+   The memory is column-major and the extents are given in Fortran
+   order: cfi::view av (a, m, n) is the Fortran array a(m, n), whose
+   element (i, j) (0-based) is a[i + j * m].  */
 
 #ifndef CFI_VIEW_H
 #define CFI_VIEW_H

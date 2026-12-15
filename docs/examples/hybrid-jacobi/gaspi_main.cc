@@ -74,23 +74,28 @@ first_row (int r, int n, int np)
   return static_cast<std::size_t> (static_cast<long> (r) * n / np);
 }
 
-/* The whole system, row by row: a symmetric, strictly diagonally
-   dominant matrix, and b = A * (1, ..., 1).  */
+/* Rows LO .. LO + NROWS - 1 (0-based) of a symmetric, strictly
+   diagonally dominant matrix, as an NROWS x N column-major block
+   ABLOCK, and their right-hand sides B = A * (1, ..., 1).  */
 void
-build_system (int n, double *a, double *b)
+build_rows (int n, int lo, int nrows, double *ablock, double *b)
 {
-  for (int i = 0; i < n; ++i)
+  /* a (i, j) is matrix element (i, j), with I the global row number.  */
+  const auto a = [ablock, nrows, lo] (int i, int j) -> double & {
+    return ablock[static_cast<std::size_t> (i - lo)
+                  + static_cast<std::size_t> (j) * nrows];
+  };
+  for (int j = 0; j < n; ++j)
+    for (int i = lo; i < lo + nrows; ++i)
+      a (i, j) = 1.0 / (1 + std::abs (i - j));
+  for (int i = lo; i < lo + nrows; ++i)
     {
-      double *const row = a + static_cast<std::size_t> (i) * n;
       double off = 0.0;
       for (int j = 0; j < n; ++j)
         if (j != i)
-          {
-            row[j] = 1.0 / (1 + std::abs (i - j));
-            off += row[j];
-          }
-      row[i] = 2 * off;
-      b[i] = off + row[i];
+          off += a (i, j);
+      a (i, i) = 2 * off;
+      b[i - lo] = off + a (i, i);
     }
 }
 
@@ -127,9 +132,11 @@ main (int argc, char **argv)
   const std::size_t un = n;
   constexpr std::size_t d = sizeof (double);
 
-  /* One segment per rank.  Rank r holds its rows of A, their right-hand
-     sides and the start vector, in this order; rank 0 holds the whole
-     system, whose first rows are its own.  */
+  /* One segment per rank.  Rank r holds its rows of A (an NROWS x N
+     column-major block), their right-hand sides and the start vector,
+     in this order.  Rank 0 holds the whole system: the blocks of all
+     ranks one after another, so its own block comes first and the
+     block of rank r starts at element FIRST_ROW (r) * N.  */
   const std::size_t local_rows = me == 0 ? un : nrows;
   constexpr gaspi_segment_id_t seg = 0;
   CHECK (gaspi_segment_create (seg, (local_rows * un + local_rows + un) * d,
@@ -145,7 +152,13 @@ main (int argc, char **argv)
   /* Distribute: one write_list_notify of three pieces per rank.  */
   if (me == 0)
     {
-      build_system (n, a, b);
+      for (int r = 0; r < np; ++r)
+        {
+          const std::size_t rlo = first_row (r, n, np);
+          const std::size_t rrows = first_row (r + 1, n, np) - rlo;
+          build_rows (n, static_cast<int> (rlo), static_cast<int> (rrows),
+                      a + rlo * un, b + rlo);
+        }
       for (std::size_t i = 0; i < un; ++i)
         x[i] = 0.0;
       for (int r = 1; r < np; ++r)
@@ -180,10 +193,10 @@ main (int argc, char **argv)
     const caf::runtime caf (argc, argv);
 
     /* The procedure works on our segment's memory in place; views
-       (C descriptors) give it the shapes: the rows of A are its
-       columns.  They live only in this scope, for this one call.  */
+       (C descriptors) give it the shapes.  They live only in this
+       scope, for this one call.  */
     {
-      const cfi::view av (a, n, nrows);
+      const cfi::view av (a, nrows, n);
       const cfi::view bv (b, nrows);
       cfi::view xv (x, n);
       iters = jacobi_coarray (av, bv, xv, static_cast<int> (lo), maxiter, tol);
