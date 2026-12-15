@@ -128,10 +128,15 @@ program (exit status 0) when they reach the end of the section, since
 the GASPI part cannot go on without those ranks. `ERROR STOP` ends all
 ranks.
 
-- Start the coarray runtime on all ranks of `GASPI_GROUP_ALL`, once per
-  program run. GASPI rank = initial-team image index − 1. Call GASPI
-  code that uses `GASPI_GROUP_ALL` from all images of the initial team
-  (not inside `CHANGE TEAM`).
+- **One coarray section per process.** Start the coarray runtime on
+  all ranks of `GASPI_GROUP_ALL`, once: after `_gfortran_caf_finalize`
+  it cannot be started again (libcaf_gaspi stops with an error), as
+  gfortran registers static coarrays only once, before `main`. To
+  alternate GASPI and coarray phases, keep one `caf::runtime` alive
+  across all of them and call the GASPI code inside it.
+- GASPI rank = initial-team image index − 1. Call GASPI code that uses
+  `GASPI_GROUP_ALL` from all images of the initial team (not inside
+  `CHANGE TEAM`).
 - Before the coarray runtime starts, the program must have created the
   same segment IDs on every rank: libcaf_gaspi takes the lowest free IDs
   and stops with an error if they differ between ranks. Create segments
