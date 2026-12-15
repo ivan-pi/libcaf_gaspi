@@ -186,20 +186,24 @@ main (int argc, char **argv)
        queues of its own, and leaves ours alone.  */
     const caf::runtime caf (argc, argv);
 
-    /* It works on our segment's memory in place; C descriptors give it
-       the shapes.  The rows of A are its columns.  */
-    const auto cn = static_cast<CFI_index_t> (n);
-    const auto crows = static_cast<CFI_index_t> (nrows);
-    CFI_CDESC_T (2) a_desc;
-    CFI_CDESC_T (1) b_desc;
-    CFI_CDESC_T (1) x_desc;
-    auto *const ad = reinterpret_cast<CFI_cdesc_t *> (&a_desc);
-    auto *const bd = reinterpret_cast<CFI_cdesc_t *> (&b_desc);
-    auto *const xd = reinterpret_cast<CFI_cdesc_t *> (&x_desc);
-    describe (ad, a, { cn, crows });
-    describe (bd, b, { crows });
-    describe (xd, x, { cn });
-    iters = jacobi_coarray (ad, bd, xd, static_cast<int> (lo), maxiter, 1e-12);
+    /* The procedure works on our segment's memory in place; C
+       descriptors give it the shapes (the rows of A are its columns).
+       They live only in this scope, for this one call.  */
+    {
+      const auto cn = static_cast<CFI_index_t> (n);
+      const auto crows = static_cast<CFI_index_t> (nrows);
+      CFI_CDESC_T (2) a_desc;
+      CFI_CDESC_T (1) b_desc;
+      CFI_CDESC_T (1) x_desc;
+      auto *const ad = reinterpret_cast<CFI_cdesc_t *> (&a_desc);
+      auto *const bd = reinterpret_cast<CFI_cdesc_t *> (&b_desc);
+      auto *const xd = reinterpret_cast<CFI_cdesc_t *> (&x_desc);
+      describe (ad, a, { cn, crows });
+      describe (bd, b, { crows });
+      describe (xd, x, { cn });
+      iters
+          = jacobi_coarray (ad, bd, xd, static_cast<int> (lo), maxiter, 1e-12);
+    }
   } /* Stops the coarray runtime (after all images got here) and removes
        its segments and queues; GASPI stays up.  */
 
