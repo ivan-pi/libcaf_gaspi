@@ -29,6 +29,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <GASPI_Ext.h>
 
 #include <cstdint>
+#include <vector>
 
 /* Coarray allocation is collective, and every image performs the same
    sequence of allocations and deallocations.  A deterministic
@@ -50,14 +51,46 @@ first_fit blocks;
 
 char *heap_base = nullptr;
 
+/* Segments made by create_segment, for delete_segments.  */
+std::vector<gaspi_segment_id_t> created_segments;
+
 [[nodiscard]] char *
-create_segment (gaspi_segment_id_t id, std::size_t bytes, gaspi_alloc_t policy)
+create_segment (gaspi_segment_id_t &id, std::size_t bytes,
+                gaspi_alloc_t policy)
 {
+  CAF_GASPI_CHECK (gaspi_segment_avail_local (&id));
+  if (state.adopted)
+    {
+      /* The program's own segments decide which IDs are free; they
+         must leave the same ID free everywhere.  */
+      long mine = id;
+      long low = 0;
+      long high = 0;
+      CAF_GASPI_CHECK (gaspi_allreduce (&mine, &low, 1, GASPI_OP_MIN,
+                                        GASPI_TYPE_LONG, GASPI_GROUP_ALL,
+                                        GASPI_BLOCK));
+      CAF_GASPI_CHECK (gaspi_allreduce (&mine, &high, 1, GASPI_OP_MAX,
+                                        GASPI_TYPE_LONG, GASPI_GROUP_ALL,
+                                        GASPI_BLOCK));
+      if (low != high)
+        fatal ("the program's GASPI segments differ between images: the "
+               "lowest free segment ID is %ld on some, %ld on others",
+               low, high);
+    }
   CAF_GASPI_CHECK (
       gaspi_segment_create (id, bytes, GASPI_GROUP_ALL, GASPI_BLOCK, policy));
+  created_segments.push_back (id);
   gaspi_pointer_t ptr = nullptr;
   CAF_GASPI_CHECK (gaspi_segment_ptr (id, &ptr));
   return static_cast<char *> (ptr);
+}
+
+void
+delete_segments ()
+{
+  for (const gaspi_segment_id_t id : created_segments)
+    CAF_GASPI_CHECK (gaspi_segment_delete (id));
+  created_segments.clear ();
 }
 
 namespace

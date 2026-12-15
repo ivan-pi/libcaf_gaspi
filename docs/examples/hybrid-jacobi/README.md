@@ -63,37 +63,35 @@ function `jacobi_gaspi` through `BIND(C)`, and checks the result with
 
 ## Scenario 2: GASPI main program, coarray section
 
-`gaspi_main.cc` is a GASPI program in C++ that hands the iterations to a
-coarray procedure:
+`gaspi_main.cc` is an ordinary GASPI program in C++ that hands the
+iterations to a coarray procedure:
 
-- **Start-up.** Creating a `caf::runtime` object (`caf_runtime.h`) as
-  the first statement of `main` takes the place of `gaspi_proc_init`,
-  just as `MPI_Init` comes before `gaspi_proc_init` in the guide. It
-  calls `_gfortran_caf_init`, which starts the coarray runtime and
-  GASPI. The program then checks `gaspi_initialized` (a GPI-2
-  extension), so that a coarray runtime without GASPI gives a clear
-  error. From then on the program uses GASPI as usual: `gaspi_proc_rank`,
-  `gaspi_proc_num`, its own segment and queue.
+- **Start-up.** `gaspi_proc_init`, `gaspi_proc_rank`, `gaspi_proc_num`;
+  one segment (ID 0) and queue 0, as in any GASPI program. Under
+  `cafrun` it first applies the job's port range from `CAF_GASPI_PORT`,
+  as libcaf_gaspi does when it initialises GASPI itself, so that
+  several jobs can share a host.
 - **Distribution (GASPI).** Rank 0 builds the whole system in its
   segment and sends every other rank its rows of A, their right-hand
   sides and the start vector with one `gaspi_write_list_notify` (the
   guide's `MPI_Scatterv` and `MPI_Bcast`). The other ranks wait for that
   notification. Segment sizes differ per rank (rank 0 holds everything).
-- **Iterations (coarrays).** `jacobi_coarray` (`jacobi_coarray.f90`,
-  standard Fortran 2018 with `BIND(C)`) works directly on the segment's
-  memory. Its dummies are assumed-shape arrays, so the C++ side
-  describes A (rank 2), b and x with `CFI_establish`
-  (`ISO_Fortran_binding.h`) and passes `CFI_cdesc_t` pointers. It puts its block into the other images' copy with a
-  coindexed assignment, then runs `SYNC ALL` and `CO_MAX` of the local
-  change. A two-column coarray `buf(n, 2)[*]` provides the double
-  buffering, so one `SYNC ALL` per iteration is enough.
+- **Iterations (coarrays).** A block holding a `caf::runtime` object
+  (`caf_runtime.h`) is the coarray section: its constructor calls
+  `_gfortran_caf_init`, its destructor `_gfortran_caf_finalize`.
+  libcaf_gaspi finds GASPI initialised and uses it, the way GPI-2 uses
+  MPI in mixed mode. Inside, `jacobi_coarray` (`jacobi_coarray.f90`,
+  standard Fortran 2018 with `BIND(C)`) works directly on the GASPI
+  segment's memory. Its dummies are assumed-shape arrays, so the C++
+  side describes A (rank 2), b and x with `CFI_establish`
+  (`ISO_Fortran_binding.h`) and passes `CFI_cdesc_t` pointers. It puts
+  its block into the other images' copy with a coindexed assignment,
+  then runs `SYNC ALL` and `CO_MAX` of the local change. A two-column
+  coarray `buf(n, 2)[*]` provides the double buffering, so one
+  `SYNC ALL` per iteration is enough.
 - **Check (GASPI).** `gaspi_allreduce` (`GASPI_OP_MAX`) of the error on
   each rank's rows.
-- **Shutdown.** The destructor of `caf::runtime`, which runs last at
-  the end of `main` (on every return path), takes the place of
-  `gaspi_proc_term`. It calls `_gfortran_caf_finalize`, which waits for
-  all images, like the end of a Fortran main program, and terminates
-  GASPI.
+- **Shutdown.** `gaspi_segment_delete`, `gaspi_proc_term`.
 
 `caf_runtime.h` is part of the example, not of libcaf_gaspi's API. It
 keeps the `_gfortran_caf_*` calls (the calls a gfortran main program
@@ -112,21 +110,30 @@ libcaf_gaspi need libgfortran.
 
 ## Rules for mixing
 
-Same idea as the guide's "initialise MPI before GASPI": **the coarray
-runtime owns GASPI.**
+**Who initialises GASPI.** Either side may. If GASPI is not initialised
+when the coarray runtime starts (`_gfortran_caf_init`, or earlier when a
+static coarray is registered from a constructor), libcaf_gaspi
+initialises it and terminates it at the end of the program, as in
+scenario 1. If it is (`gaspi_initialized`), libcaf_gaspi uses it as it
+is, as in scenario 2: it creates its segments and two queues next to the
+program's, and `_gfortran_caf_finalize` deletes them again and leaves
+GASPI running. A `STOP` in the coarray section ends the program, so it
+terminates GASPI too; `ERROR STOP` ends all ranks.
 
-- Do not call `gaspi_proc_init` or `gaspi_proc_term`. libcaf_gaspi
-  initialises GASPI in `_gfortran_caf_init` (or earlier, when a static
-  coarray is registered from a constructor) and terminates it at the end
-  of the program. Initialising GASPI first is not supported: the
-  runtime then fails with `gaspi_config_set (config) failed: Invalid
-  function after initialization`, or with `GASPI_ERR_INITED` outside
-  `cafrun`.
-- GASPI rank = initial-team image index − 1. Call GASPI sections that
-  use `GASPI_GROUP_ALL` from all images of the initial team (not inside
-  `CHANGE TEAM`).
-- Leave segments 0-6, queues 0 and 1 and passive communication to the
-  runtime: create your own segments and queues as above.
+- Start the coarray runtime on all ranks of `GASPI_GROUP_ALL`, once per
+  program run. GASPI rank = initial-team image index − 1. Call GASPI
+  code that uses `GASPI_GROUP_ALL` from all images of the initial team
+  (not inside `CHANGE TEAM`).
+- Before the coarray runtime starts, the program must have created the
+  same segment IDs on every rank: libcaf_gaspi takes the lowest free IDs
+  and stops with an error if they differ between ranks. Create segments
+  and queues of your own with `gaspi_segment_avail_local` and
+  `gaspi_queue_create` while the coarray runtime runs (scenario 1).
+- GPI-2 numbers queues in creation order and `gaspi_queue_delete`
+  gives back the last number: delete queues in the reverse order of
+  creation, and those created during the coarray section before it ends.
+- Leave passive communication to the runtime: its progress thread
+  receives all passive messages.
 - GPI-2 is thread safe, and the runtime's progress thread does not
   take part in collectives, so GASPI barriers and collectives from the
   main thread are fine.
@@ -134,6 +141,9 @@ runtime owns GASPI.**
   synchronisation in between: a coarray image control statement does
   not wait for GASPI writes, and GASPI notifications say nothing about
   coarray segments.
+- A program that initialises GASPI itself needs a launcher: `cafrun`
+  or `gaspi_run` (libcaf_gaspi's single-image start without a launcher
+  only works when it initialises GASPI).
 
 ## Build and run
 

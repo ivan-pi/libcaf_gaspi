@@ -25,6 +25,7 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 
 #include "caf_gaspi.h"
 
+#include <GASPI_Ext.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -122,9 +123,10 @@ exit_after_failure (int code)
 }
 
 /* Normal termination of the runtime; exits with EXIT_CODE right away
-   if images have failed.  */
+   if images have failed.  PROGRAM_ENDS: the process exits next (STOP),
+   so GASPI is terminated even if the program had initialised it.  */
 void
-finalize_runtime (int exit_code)
+finalize_runtime (int exit_code, bool program_ends)
 {
   if (!state.initialized || state.finalized)
     return;
@@ -138,15 +140,53 @@ finalize_runtime (int exit_code)
   state.finalized = true;
   if (any_failed ())
     exit_after_failure (exit_code);
+  if (state.adopted && !program_ends)
+    {
+      /* Leave GASPI as we found it for the rest of the program: once
+         all images are here, nobody accesses our segments any more.
+         GPI-2 hands out queue IDs in order, so delete ours last first
+         (and before the program deletes any it created after ours).  */
+      barrier_all ();
+      delete_segments ();
+      CAF_GASPI_CHECK (gaspi_queue_delete (progress_queue));
+      CAF_GASPI_CHECK (gaspi_queue_delete (main_queue));
+      return;
+    }
   CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
+}
+
+/* Initialise GASPI for a program that did not (init_gaspi).  */
+void
+init_gaspi ()
+{
+  setup_standalone_environment ();
+  /* GPI-2 listens on fixed ports.  With
+     patches/gpi2-1.8.0-configurable-ports.patch they are, relative to
+     base = sn_port: [base, base + 512) for the control network,
+     [base + 512, base + 768) for its allgather and, with the TCP
+     device, tcp.port + local rank.  We put the TCP ports at
+     [base + 768, base + 1024).  cafrun picks a free base per job so
+     that several jobs can run on one host at the same time.  */
+  const char *const port = std::getenv ("CAF_GASPI_PORT");
+  if (port != nullptr)
+    {
+      const auto base
+          = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
+      gaspi_config_t config;
+      CAF_GASPI_CHECK (gaspi_config_get (&config));
+      config.sn_port = base;
+      config.dev_config.params.tcp.port = base + 768;
+      CAF_GASPI_CHECK (gaspi_config_set (config));
+    }
+  CAF_GASPI_CHECK (gaspi_proc_init (GASPI_BLOCK));
 }
 
 /* Normal termination: wait for all images, then exit.  */
 [[noreturn]] void
 normal_exit (int code)
 {
-  finalize_runtime (code);
+  finalize_runtime (code, true);
   std::exit (code);
 }
 
@@ -184,28 +224,22 @@ caf_gaspi::start_runtime ()
   if (state.initialized)
     return;
 
-  setup_standalone_environment ();
+  /* A GASPI program may start the coarray runtime after it has
+     initialised GASPI itself (as GPI-2's MPI mixed mode expects MPI to
+     come first).  Then use its GASPI as it is, and create queues of our
+     own: the program's requests must not count against ours.  */
+  gaspi_number_t gaspi_up = 0;
+  CAF_GASPI_CHECK (gaspi_initialized (&gaspi_up));
+  state.adopted = gaspi_up != 0;
   state.under_cafrun = std::getenv ("CAF_GASPI_LAUNCHER") != nullptr;
-
-  /* GPI-2 listens on fixed ports.  With
-     patches/gpi2-1.8.0-configurable-ports.patch they are, relative to
-     base = sn_port: [base, base + 512) for the control network,
-     [base + 512, base + 768) for its allgather and, with the TCP
-     device, tcp.port + local rank.  We put the TCP ports at
-     [base + 768, base + 1024).  cafrun picks a free base per job so
-     that several jobs can run on one host at the same time.  */
-  const char *const port = std::getenv ("CAF_GASPI_PORT");
-  if (port != nullptr)
+  if (state.adopted)
     {
-      const auto base
-          = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
-      gaspi_config_t config;
-      CAF_GASPI_CHECK (gaspi_config_get (&config));
-      config.sn_port = base;
-      config.dev_config.params.tcp.port = base + 768;
-      CAF_GASPI_CHECK (gaspi_config_set (config));
+      CAF_GASPI_CHECK (gaspi_queue_create (&main_queue, GASPI_BLOCK));
+      CAF_GASPI_CHECK (gaspi_queue_create (&progress_queue, GASPI_BLOCK));
     }
-  CAF_GASPI_CHECK (gaspi_proc_init (GASPI_BLOCK));
+  else
+    init_gaspi ();
+
   CAF_GASPI_CHECK (gaspi_proc_rank (&state.rank));
   CAF_GASPI_CHECK (gaspi_proc_num (&state.nranks));
   state.initialized = true;
@@ -221,12 +255,18 @@ caf_gaspi::start_runtime ()
   collectives_init ();
   am_init ();
   if (state.debug >= 1)
-    std::fprintf (stderr,
-                  "libcaf_gaspi: image %d of %d: heap %zu MiB, GPI-2 port "
-                  "base %s, launcher %s\n",
-                  initial_image_index (), static_cast<int> (state.nranks),
-                  heap >> 20, port != nullptr ? port : "default",
-                  state.under_cafrun ? "cafrun" : "other");
+    {
+      const char *port = std::getenv ("CAF_GASPI_PORT");
+      if (state.adopted)
+        port = "of the program";
+      else if (port == nullptr)
+        port = "default";
+      std::fprintf (stderr,
+                    "libcaf_gaspi: image %d of %d: heap %zu MiB, GPI-2 port "
+                    "base %s, launcher %s\n",
+                    initial_image_index (), static_cast<int> (state.nranks),
+                    heap >> 20, port, state.under_cafrun ? "cafrun" : "other");
+    }
 }
 
 [[nodiscard]] std::size_t
@@ -282,7 +322,7 @@ _gfortran_caf_init (int * /*argc*/, char *** /*argv*/)
 extern "C" void
 _gfortran_caf_finalize (void)
 {
-  finalize_runtime (0);
+  finalize_runtime (0, !state.adopted);
 }
 
 extern "C" void

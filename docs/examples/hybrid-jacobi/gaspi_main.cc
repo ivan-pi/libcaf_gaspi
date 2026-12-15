@@ -1,16 +1,13 @@
 /* Scenario 2: a GASPI program in C++ with a coarray section.
    SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
 
-   GASPI does the set-up and the final check: rank 0 builds the whole
-   system and sends every rank its rows with gaspi_write_list_notify
-   (the MPI_Scatterv / MPI_Bcast of the guide's listing 5), and the
-   error is reduced with gaspi_allreduce.  The iterations in between are
-   a coarray procedure (jacobi_coarray.f90).
-
-   The coarray runtime owns GASPI: starting it (caf::runtime, see
-   caf_runtime.h) takes the place of gaspi_proc_init, as MPI_Init comes
-   before gaspi_proc_init in GPI-2's mixed mode, and stopping it that of
-   gaspi_proc_term.
+   An ordinary GASPI program: it initialises and terminates GASPI, and
+   rank 0 builds the whole system and sends every rank its rows with
+   gaspi_write_list_notify (the MPI_Scatterv / MPI_Bcast of the guide's
+   listing 5); the error is reduced with gaspi_allreduce.  The
+   iterations in between are a coarray procedure (jacobi_coarray.f90),
+   run inside a caf::runtime scope (caf_runtime.h).  libcaf_gaspi finds
+   GASPI initialised and uses it, as GPI-2 uses MPI in its mixed mode.
 
    Usage: cafrun -n N ./jacobi_gaspi_main [n]  */
 
@@ -35,7 +32,7 @@ extern "C"
 }
 
 /* Evaluate CALL, a GASPI procedure; unless it succeeds, report it and
-   end all images.  */
+   exit (cafrun then ends the other ranks).  */
 #define CHECK(call)                                                           \
   do                                                                          \
     {                                                                         \
@@ -44,7 +41,7 @@ extern "C"
         {                                                                     \
           std::fprintf (stderr, "%s:%d: %s: %s\n", __FILE__, __LINE__, #call, \
                         gaspi_error_str (check_ret_));                        \
-          caf::error_stop (1);                                                \
+          std::exit (EXIT_FAILURE);                                           \
         }                                                                     \
     }                                                                         \
   while (0)
@@ -61,7 +58,25 @@ describe (CFI_cdesc_t *desc, double *base, const CFI_index_t (&extents)[Rank])
   if (CFI_establish (desc, base, CFI_attribute_other, CFI_type_double,
                      sizeof (double), Rank, extents)
       != CFI_SUCCESS)
-    caf::error_stop (1);
+    caf::error_stop (1); /* Only used inside the coarray section.  */
+}
+
+/* cafrun gives every job its own GPI-2 port range (CAF_GASPI_PORT, see
+   src/init.cc), so that jobs on one host do not collide.  libcaf_gaspi
+   applies it when it initialises GASPI itself; a program that
+   initialises GASPI has to do the same.  */
+void
+apply_cafrun_ports ()
+{
+  const char *const port = std::getenv ("CAF_GASPI_PORT");
+  if (port == nullptr)
+    return;
+  const auto base = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
+  gaspi_config_t config;
+  CHECK (gaspi_config_get (&config));
+  config.sn_port = base;
+  config.dev_config.params.tcp.port = base + 768;
+  CHECK (gaspi_config_set (config));
 }
 
 /* First row (0-based) of rank R of NP, for N rows.  */
@@ -96,22 +111,8 @@ build_system (int n, double *a, double *b)
 int
 main (int argc, char **argv)
 {
-  /* First: starts the coarray runtime and, with it, GASPI.  */
-  const caf::runtime caf (argc, argv);
-
-  /* Only a GASPI-based runtime (libcaf_gaspi) starts GASPI: with any
-     other one linked in, stop here with a clear message instead of
-     failing in the first GASPI call.  gaspi_initialized is a GPI-2
-     extension (GASPI_Ext.h).  */
-  gaspi_number_t initialized = 0;
-  CHECK (gaspi_initialized (&initialized));
-  if (initialized == 0)
-    {
-      if (caf::this_image () == 1)
-        std::fprintf (stderr, "jacobi_gaspi_main: the coarray runtime did "
-                              "not initialise GASPI\n");
-      caf::error_stop (1);
-    }
+  apply_cafrun_ports ();
+  CHECK (gaspi_proc_init (GASPI_BLOCK));
 
   gaspi_rank_t rank = 0;
   gaspi_rank_t nranks = 0;
@@ -124,7 +125,8 @@ main (int argc, char **argv)
   if (n < np)
     {
       if (me == 0)
-        std::fprintf (stderr, "n must be at least the number of images\n");
+        std::fprintf (stderr, "n must be at least the number of ranks\n");
+      CHECK (gaspi_proc_term (GASPI_BLOCK));
       return 1;
     }
   const std::size_t lo = first_row (me, n, np);
@@ -132,13 +134,11 @@ main (int argc, char **argv)
   const std::size_t un = n;
   constexpr std::size_t d = sizeof (double);
 
-  /* One segment per rank (same ID everywhere: libcaf_gaspi creates its
-     own segments at start-up).  Rank r holds its rows of A, their
-     right-hand sides and the start vector, in this order; rank 0 holds
-     the whole system, whose first rows are its own.  */
+  /* One segment per rank.  Rank r holds its rows of A, their right-hand
+     sides and the start vector, in this order; rank 0 holds the whole
+     system, whose first rows are its own.  */
   const std::size_t local_rows = me == 0 ? un : nrows;
-  gaspi_segment_id_t seg = 0;
-  CHECK (gaspi_segment_avail_local (&seg));
+  constexpr gaspi_segment_id_t seg = 0;
   CHECK (gaspi_segment_create (seg, (local_rows * un + local_rows + un) * d,
                                GASPI_GROUP_ALL, GASPI_BLOCK,
                                GASPI_MEM_UNINITIALIZED));
@@ -147,10 +147,7 @@ main (int argc, char **argv)
   auto *const a = static_cast<double *> (base);
   double *const b = a + local_rows * un;
   double *const x = b + local_rows;
-
-  /* A queue of our own: libcaf_gaspi uses queues 0 and 1.  */
-  gaspi_queue_id_t queue = 0;
-  CHECK (gaspi_queue_create (&queue, GASPI_BLOCK));
+  constexpr gaspi_queue_id_t queue = 0;
 
   /* Distribute: one write_list_notify of three pieces per rank.  */
   if (me == 0)
@@ -172,6 +169,7 @@ main (int argc, char **argv)
               3, segs, from, static_cast<gaspi_rank_t> (r), segs, to, size,
               seg, 0, 1, queue, GASPI_BLOCK));
         }
+      CHECK (gaspi_wait (queue, GASPI_BLOCK));
     }
   else
     {
@@ -181,23 +179,31 @@ main (int argc, char **argv)
       CHECK (gaspi_notify_reset (seg, id, &value));
     }
 
-  /* The coarray section works on the segment's memory in place; C
-     descriptors give it the shapes.  The rows of A are its columns.  */
-  const auto cn = static_cast<CFI_index_t> (n);
-  const auto crows = static_cast<CFI_index_t> (nrows);
-  CFI_CDESC_T (2) a_desc;
-  CFI_CDESC_T (1) b_desc;
-  CFI_CDESC_T (1) x_desc;
-  auto *const ad = reinterpret_cast<CFI_cdesc_t *> (&a_desc);
-  auto *const bd = reinterpret_cast<CFI_cdesc_t *> (&b_desc);
-  auto *const xd = reinterpret_cast<CFI_cdesc_t *> (&x_desc);
-  describe (ad, a, { cn, crows });
-  describe (bd, b, { crows });
-  describe (xd, x, { cn });
-  const int iters
-      = jacobi_coarray (ad, bd, xd, static_cast<int> (lo), maxiter, 1e-12);
+  /* The coarray section.  Every rank enters it.  */
+  int iters = 0;
+  {
+    /* Starts the coarray runtime on our GASPI: it adds segments and
+       queues of its own, and leaves ours alone.  */
+    const caf::runtime caf (argc, argv);
 
-  /* Every image holds the whole solution; check its own rows and take
+    /* It works on our segment's memory in place; C descriptors give it
+       the shapes.  The rows of A are its columns.  */
+    const auto cn = static_cast<CFI_index_t> (n);
+    const auto crows = static_cast<CFI_index_t> (nrows);
+    CFI_CDESC_T (2) a_desc;
+    CFI_CDESC_T (1) b_desc;
+    CFI_CDESC_T (1) x_desc;
+    auto *const ad = reinterpret_cast<CFI_cdesc_t *> (&a_desc);
+    auto *const bd = reinterpret_cast<CFI_cdesc_t *> (&b_desc);
+    auto *const xd = reinterpret_cast<CFI_cdesc_t *> (&x_desc);
+    describe (ad, a, { cn, crows });
+    describe (bd, b, { crows });
+    describe (xd, x, { cn });
+    iters = jacobi_coarray (ad, bd, xd, static_cast<int> (lo), maxiter, 1e-12);
+  } /* Stops the coarray runtime (after all images got here) and removes
+       its segments and queues; GASPI stays up.  */
+
+  /* Every rank holds the whole solution; check its own rows and take
      the maximum over all ranks.  The exact solution is all ones.  */
   double err = 0.0;
   for (std::size_t i = lo; i < lo + nrows; ++i)
@@ -209,11 +215,7 @@ main (int argc, char **argv)
     std::printf ("n = %d, images = %d, iterations = %d, max error = %9.2e\n",
                  n, np, iters, maxerr);
 
-  /* Rank 0's writes were received before the coarray section began, so
-     local completion is all that is left before deleting.  */
-  CHECK (gaspi_wait (queue, GASPI_BLOCK));
-  CHECK (gaspi_queue_delete (queue));
   CHECK (gaspi_segment_delete (seg));
-
+  CHECK (gaspi_proc_term (GASPI_BLOCK));
   return iters < maxiter && maxerr <= 1e-9 ? 0 : 1;
-} /* caf's destructor stops the runtime and GASPI.  */
+}

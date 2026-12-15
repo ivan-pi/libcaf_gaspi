@@ -58,20 +58,25 @@ extern "C"
 namespace caf_gaspi
 {
 
-/* The GASPI segments of every image.  */
-constexpr gaspi_segment_id_t heap_segment = 0;   /* Symmetric heap.  */
-constexpr gaspi_segment_id_t am_segment = 1;     /* Requests (am.cc).  */
-constexpr gaspi_segment_id_t sync_segment = 2;   /* Notifications only.  */
-constexpr gaspi_segment_id_t coll_segment = 3;   /* Collectives.  */
-constexpr gaspi_segment_id_t status_segment = 4; /* Image status words.  */
+/* The GASPI segments of every image.  create_segment gives each the
+   lowest free ID while the runtime starts, so they are 0, 1, ... unless
+   the program had created segments of its own before (see
+   runtime_state::adopted).  */
+inline gaspi_segment_id_t heap_segment = 0;   /* Symmetric heap.  */
+inline gaspi_segment_id_t am_segment = 0;     /* Requests (am.cc).  */
+inline gaspi_segment_id_t sync_segment = 0;   /* Notifications only.  */
+inline gaspi_segment_id_t coll_segment = 0;   /* Collectives.  */
+inline gaspi_segment_id_t status_segment = 0; /* Image status words.  */
 /* libprif_gaspi only (prif_runtime.cc).  */
-constexpr gaspi_segment_id_t prif_heap_segment = 5;    /* prif_allocate.  */
-constexpr gaspi_segment_id_t prif_staging_segment = 6; /* Transfers.  */
+inline gaspi_segment_id_t prif_heap_segment = 0;    /* prif_allocate.  */
+inline gaspi_segment_id_t prif_staging_segment = 0; /* Transfers.  */
 
-/* Create segment ID of BYTES bytes on all images and return its local
-   address.  */
-[[nodiscard]] char *create_segment (gaspi_segment_id_t id, std::size_t bytes,
+/* Create a segment of BYTES bytes on all images, store its ID in ID
+   and return its local address.  */
+[[nodiscard]] char *create_segment (gaspi_segment_id_t &id, std::size_t bytes,
                                     gaspi_alloc_t policy);
+/* Delete the segments made by create_segment (heap.cc).  */
+void delete_segments ();
 
 /* N rounded up to a multiple of A.  */
 [[nodiscard]] constexpr std::size_t
@@ -91,6 +96,10 @@ struct runtime_state
   bool initialized = false; /* GASPI and the heap are set up.  */
   bool started = false;     /* All images have passed _gfortran_caf_init.  */
   bool finalized = false;
+  /* GASPI was already initialised when the runtime started (a GASPI
+     program with a coarray part): the program terminates GASPI, unless
+     the coarray part ends it with STOP.  */
+  bool adopted = false;
   /* True when started by our own launcher (cafrun), which reaps the
      other images itself on error stop.  */
   bool under_cafrun = false;
@@ -570,9 +579,10 @@ using reply_view = std::function<void (const char *, std::size_t)>;
                                               std::size_t size);
 
 /* Queue used by the application thread.  */
-constexpr gaspi_queue_id_t main_queue = 0;
-/* Queue used by the progress thread.  */
-constexpr gaspi_queue_id_t progress_queue = 1;
+inline gaspi_queue_id_t main_queue = 0;
+/* Queue used by the progress thread.  Both are 0 and 1 unless GASPI was
+   adopted; then the runtime creates queues of its own (init.cc).  */
+inline gaspi_queue_id_t progress_queue = 1;
 
 /* Back off in a polling loop: nothing for the first SPIN attempts, then
    yield, and from attempt YIELD on sleep for 20 us.  GPI-2 busy-polls in
