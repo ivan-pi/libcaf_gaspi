@@ -124,7 +124,10 @@ exit_after_failure (int code)
 
 /* Normal termination of the runtime; exits with EXIT_CODE right away
    if images have failed.  PROGRAM_ENDS: the process exits next (STOP),
-   so GASPI is terminated even if the program had initialised it.  */
+   so GASPI is terminated even if the program had initialised it.  If
+   the program had initialised GASPI and another image executed STOP,
+   the program ends here as well (exit status 0): it cannot go on using
+   GASPI without that rank.  */
 void
 finalize_runtime (int exit_code, bool program_ends)
 {
@@ -140,23 +143,40 @@ finalize_runtime (int exit_code, bool program_ends)
   state.finalized = true;
   if (any_failed ())
     exit_after_failure (exit_code);
-  if (state.adopted && !program_ends)
+  const bool section_ends = state.adopted && !program_ends;
+  if (state.adopted)
     {
-      /* Leave GASPI as we found it for the rest of the program: once
-         all images are here, nobody accesses our segments any more.
-         GPI-2 hands out queue IDs in order, so delete ours last first
-         (and before the program deletes any it created after ours).  */
-      barrier_all ();
-      delete_segments ();
-      CAF_GASPI_CHECK (gaspi_queue_delete (progress_queue));
-      CAF_GASPI_CHECK (gaspi_queue_delete (main_queue));
-      return;
+      /* Every image is here, through STOP or the end of the coarray
+         section; find out whether any of them executed STOP.  */
+      long stop = program_ends ? 1 : 0;
+      long any_stop = 0;
+      CAF_GASPI_CHECK (wait_with_backoff ([&] (gaspi_timeout_t t) {
+        return gaspi_allreduce (&stop, &any_stop, 1, GASPI_OP_MAX,
+                                GASPI_TYPE_LONG, GASPI_GROUP_ALL, t);
+      }));
+      if (any_stop == 0)
+        {
+          /* Leave GASPI as we found it for the rest of the program:
+             nobody accesses our segments any more.  GPI-2 hands out
+             queue IDs in order, so delete ours last first (and before
+             the program deletes any it created after ours).  */
+          delete_segments ();
+          CAF_GASPI_CHECK (gaspi_queue_delete (progress_queue));
+          CAF_GASPI_CHECK (gaspi_queue_delete (main_queue));
+          return;
+        }
     }
   CAF_GASPI_CHECK (gaspi_proc_term (GASPI_BLOCK));
   remove_standalone_mfile ();
+  if (section_ends)
+    {
+      std::fflush (nullptr);
+      std::exit (0);
+    }
 }
 
-/* Initialise GASPI for a program that did not (init_gaspi).  */
+/* Initialise GASPI ourselves when the program has not: standalone
+   machine file and cafrun's port range.  */
 void
 init_gaspi ()
 {
@@ -221,6 +241,9 @@ using namespace caf_gaspi;
 void
 caf_gaspi::start_runtime ()
 {
+  if (state.finalized)
+    fatal ("the coarray runtime cannot be started again after "
+           "_gfortran_caf_finalize");
   if (state.initialized)
     return;
 

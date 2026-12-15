@@ -179,8 +179,9 @@ main (int argc, char **argv)
           CHECK (gaspi_write_list_notify (
               3, segs, from, static_cast<gaspi_rank_t> (r), segs, to, size,
               seg, 0, 1, queue, GASPI_BLOCK));
+          /* One rank at a time, so that the queue cannot overflow.  */
+          CHECK (gaspi_wait (queue, GASPI_BLOCK));
         }
-      CHECK (gaspi_wait (queue, GASPI_BLOCK));
     }
   else
     {

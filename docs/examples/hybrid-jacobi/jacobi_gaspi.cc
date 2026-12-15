@@ -59,7 +59,8 @@ encode (int iteration, bool converged)
    GASPI_GROUP_ALL, i.e. all images of the initial team.
 
    Returns the number of iterations, -1 if a GASPI call failed, or -2
-   if the iterations did not converge within MAXITER.  */
+   if the iterations did not converge within MAXITER.  After -1 the
+   segments over X and XNEW may still exist: end the program then.  */
 extern "C" int
 jacobi_gaspi (int n, int nrows, int offset, const double *ablock,
               const double *b, double *x, double *xnew, int maxiter,
@@ -145,18 +146,21 @@ jacobi_gaspi (int n, int nrows, int offset, const double *ablock,
           converged = converged && (got & 1U) != 0;
         }
 
-      /* No barrier: a rank can be at most one iteration ahead, since it
-         needs our next notification to finish its own iteration, and
-         by then we no longer read the buffer it writes to.  */
+      /* Local completion of our writes, before the next iteration but
+         one overwrites their source; this also keeps the queue from
+         filling up.  No barrier: a rank can be at most one iteration
+         ahead, since it needs our next notification to finish its own
+         iteration, and by then we no longer read the buffer it writes
+         to.  */
+      CHECK (gaspi_wait (queue, GASPI_BLOCK));
       from = to;
       ++iteration;
     }
 
-  /* Local completion of our writes.  Every rank stops after the same
-     iteration (all saw the same convergence flags) and has received
-     all notifications of it, so nobody writes to our segments any
-     more: deleting them needs no barrier.  */
-  CHECK (gaspi_wait (queue, GASPI_BLOCK));
+  /* Every rank stops after the same iteration (all saw the same
+     convergence flags) and has received all notifications of it, so
+     nobody writes to our segments any more: deleting them needs no
+     barrier.  */
   CHECK (gaspi_queue_delete (queue));
   CHECK (gaspi_segment_delete (seg[0]));
   CHECK (gaspi_segment_delete (seg[1]));

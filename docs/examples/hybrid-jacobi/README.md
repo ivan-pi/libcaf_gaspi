@@ -122,8 +122,11 @@ initialises it and terminates it at the end of the program, as in
 scenario 1. If it is (`gaspi_initialized`), libcaf_gaspi uses it as it
 is, as in scenario 2: it creates its segments and two queues next to the
 program's, and `_gfortran_caf_finalize` deletes them again and leaves
-GASPI running. A `STOP` in the coarray section ends the program, so it
-terminates GASPI too; `ERROR STOP` ends all ranks.
+GASPI running. A `STOP` in the coarray section ends the program and
+terminates GASPI; if only some images execute it, the others end the
+program (exit status 0) when they reach the end of the section, since
+the GASPI part cannot go on without those ranks. `ERROR STOP` ends all
+ranks.
 
 - Start the coarray runtime on all ranks of `GASPI_GROUP_ALL`, once per
   program run. GASPI rank = initial-team image index − 1. Call GASPI

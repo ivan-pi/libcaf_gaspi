@@ -7,7 +7,9 @@
      1  STOP in the coarray part (exit status 0)
      2  ERROR STOP 7 on image 2 (exit status 7)
      3  rank 0 owns one more segment than the others: the runtime
-        reports it (exit status 1)  */
+        reports it (exit status 1)
+     4  STOP on image 2 only: the program ends on all ranks at the end
+        of the coarray part (exit status 0)  */
 
 #include <GASPI.h>
 #include <GASPI_Ext.h>

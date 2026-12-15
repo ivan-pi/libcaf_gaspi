@@ -148,7 +148,7 @@ target_include_directories(gaspi_program SYSTEM PRIVATE ${GPI2_INCLUDE_DIRS})
 target_link_libraries(gaspi_program PRIVATE caf_gaspi ${GPI2_LIBRARY_SELECTED})
 set_target_properties(gaspi_program PROPERTIES LINKER_LANGUAGE Fortran
   Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/gaspi_program_mod)
-foreach(mode_exit IN ITEMS 0:0 1:0 2:7 3:1)
+foreach(mode_exit IN ITEMS 0:0 1:0 2:7 3:1 4:0)
   string(REPLACE ":" ";" pair ${mode_exit})
   list(GET pair 0 mode)
   list(GET pair 1 status)
