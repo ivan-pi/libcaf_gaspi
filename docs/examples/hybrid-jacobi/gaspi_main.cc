@@ -109,7 +109,12 @@ main (int argc, char **argv)
   const int me = rank;
   const int np = nranks;
   const int n = argc > 1 ? std::stoi (argv[1]) : 480;
+  /* Solver settings, the same as in fortran_main.f90: at most MAXITER
+     iterations, until no component changes by more than TOL; the run
+     passes if max |x - 1| <= MAX_ERROR.  */
   constexpr int maxiter = 1000;
+  constexpr double tol = 1e-12;
+  constexpr double max_error = 1e-9;
   if (n < np)
     {
       if (me == 0)
@@ -181,8 +186,7 @@ main (int argc, char **argv)
       const cfi::view av (a, n, nrows);
       const cfi::view bv (b, nrows);
       cfi::view xv (x, n);
-      iters
-          = jacobi_coarray (av, bv, xv, static_cast<int> (lo), maxiter, 1e-12);
+      iters = jacobi_coarray (av, bv, xv, static_cast<int> (lo), maxiter, tol);
     }
   } /* Stops the coarray runtime (after all images got here) and removes
        its segments and queues; GASPI stays up.  */
@@ -201,5 +205,5 @@ main (int argc, char **argv)
 
   CHECK (gaspi_segment_delete (seg));
   CHECK (gaspi_proc_term (GASPI_BLOCK));
-  return iters >= 0 && maxerr <= 1e-9 ? 0 : 1; /* -1: no convergence.  */
+  return iters >= 0 && maxerr <= max_error ? 0 : 1; /* -1: no convergence.  */
 }

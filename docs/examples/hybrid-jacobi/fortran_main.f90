@@ -23,8 +23,12 @@ program jacobi_fortran_main
     end function jacobi_gaspi
   end interface
 
+  ! Solver settings, the same as in gaspi_main.cc: at most MAXITER
+  ! iterations, until no component changes by more than TOL; the run
+  ! passes if max |x - 1| <= MAX_ERROR.
   integer, parameter :: maxiter = 1000
   real(c_double), parameter :: tol = 1.0e-12_c_double
+  real(c_double), parameter :: max_error = 1.0e-9_c_double
   integer :: n, me, np, lo, hi, nrows, iters
   real(c_double), allocatable :: a(:, :), b(:), x(:), xnew(:)
   real(c_double) :: err
@@ -54,7 +58,7 @@ program jacobi_fortran_main
   call co_max(err)
   if (me == 1) print '(a,i0,a,i0,a,i0,a,es9.2)', 'n = ', n, ', images = ', &
       np, ', iterations = ', iters, ', max error = ', err
-  if (iters < 0 .or. err > 1.0e-9_c_double) error stop 1
+  if (iters < 0 .or. err > max_error) error stop 1
 
 contains
 
