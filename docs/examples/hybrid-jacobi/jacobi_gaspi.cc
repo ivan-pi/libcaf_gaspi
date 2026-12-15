@@ -50,8 +50,9 @@ encode (int iteration, bool converged)
 /* Solve A x = b with at most MAXITER Jacobi iterations, until the
    largest change of any component is below TOL.
 
-   This rank owns rows OFFSET .. OFFSET + NROWS - 1 (0-based): A holds
-   them row by row (NROWS x N), B their right-hand sides.  X (N values,
+   This rank owns rows OFFSET .. OFFSET + NROWS - 1 (0-based): AROWS
+   holds them row by row (NROWS x N), B their right-hand sides.  X (N
+   values,
    the same on every rank) is the start vector and receives the result;
    XNEW is N values of work space.  Must be called by all ranks of
    GASPI_GROUP_ALL, i.e. all images of the initial team.
@@ -59,9 +60,16 @@ encode (int iteration, bool converged)
    Returns the number of iterations, -1 if a GASPI call failed, or -2
    if the iterations did not converge within MAXITER.  */
 extern "C" int
-jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
-              double *x, double *xnew, int maxiter, double tol)
+jacobi_gaspi (int n, int nrows, int offset, const double *arows,
+              const double *b, double *x, double *xnew, int maxiter,
+              double tol)
 {
+  /* a (i, j) is the matrix element in row I and column J, with I the
+     global row number, so that the loop below reads like the algebra.  */
+  const auto a = [arows, n, offset] (int i, int j) -> const double & {
+    return arows[static_cast<std::size_t> (i - offset) * n + j];
+  };
+
   gaspi_rank_t me = 0;
   gaspi_rank_t nranks = 0;
   CHECK (gaspi_proc_rank (&me));
@@ -97,16 +105,14 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
       double *const xnext = buf[to];
 
       double change = 0.0;
-      for (int i = 0; i < nrows; ++i)
+      for (int i = offset; i < offset + nrows; ++i)
         {
-          const double *const row = a + static_cast<std::size_t> (i) * n;
-          const int gi = offset + i;
-          double d = b[i];
+          double d = b[i - offset];
           for (int j = 0; j < n; ++j)
-            if (j != gi)
-              d -= row[j] * xold[j];
-          xnext[gi] = d / row[gi];
-          change = std::fmax (change, std::fabs (xnext[gi] - xold[gi]));
+            if (j != i)
+              d -= a (i, j) * xold[j];
+          xnext[i] = d / a (i, i);
+          change = std::fmax (change, std::fabs (xnext[i] - xold[i]));
         }
       bool converged = change < tol;
 
