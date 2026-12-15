@@ -137,3 +137,28 @@ if(TARGET caf_gaspi_info)
   set_tests_properties(introspection.standalone PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "introspection: ok")
 endif()
+
+# A GASPI program that runs a coarray part on its own GASPI
+# (gaspi_program/main.cc: modes and expected exit statuses).
+add_executable(gaspi_program gaspi_program/main.cc
+  gaspi_program/coarray_part.f90)
+target_compile_options(gaspi_program PRIVATE
+  $<$<COMPILE_LANGUAGE:Fortran>:-fcoarray=lib>)
+target_include_directories(gaspi_program SYSTEM PRIVATE ${GPI2_INCLUDE_DIRS})
+target_link_libraries(gaspi_program PRIVATE caf_gaspi ${GPI2_LIBRARY_SELECTED})
+set_target_properties(gaspi_program PROPERTIES LINKER_LANGUAGE Fortran
+  Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/gaspi_program_mod)
+foreach(mode_exit IN ITEMS 0:0 1:0 2:7 3:1 4:0)
+  string(REPLACE ":" ";" pair ${mode_exit})
+  list(GET pair 0 mode)
+  list(GET pair 1 status)
+  foreach(n IN ITEMS 2 4)
+    add_test(NAME gaspi_program.mode${mode}.np${n}
+      COMMAND ${EXPECT_EXIT} ${status} ${CAFRUN} -n ${n}
+              $<TARGET_FILE:gaspi_program> ${mode})
+    set_tests_properties(gaspi_program.mode${mode}.np${n} PROPERTIES
+      TIMEOUT 60 PROCESSORS ${n} LABELS "gaspi;np${n}")
+  endforeach()
+endforeach()
+set_tests_properties(gaspi_program.mode0.np2 gaspi_program.mode0.np4
+  PROPERTIES PASS_REGULAR_EXPRESSION "gaspi_program: ok")
