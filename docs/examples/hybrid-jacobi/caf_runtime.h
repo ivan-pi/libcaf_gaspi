@@ -29,9 +29,6 @@ extern "C"
   /* From libgfortran/caf/libcaf.h (GCC 16).  */
   void _gfortran_caf_init (int *argc, char ***argv);
   void _gfortran_caf_finalize (void);
-  int _gfortran_caf_this_image (void *team);
-  int _gfortran_caf_num_images (void *team, int *team_number);
-  [[noreturn]] void _gfortran_caf_error_stop (int code, bool quiet);
 }
 
 namespace caf
@@ -52,27 +49,6 @@ public:
   runtime (runtime &&) = delete;
   runtime &operator= (runtime &&) = delete;
 };
-
-/* Image index in the current team (1-based).  */
-[[nodiscard]] inline int
-this_image ()
-{
-  return _gfortran_caf_this_image (nullptr);
-}
-
-/* Number of images in the current team.  */
-[[nodiscard]] inline int
-num_images ()
-{
-  return _gfortran_caf_num_images (nullptr, nullptr);
-}
-
-/* ERROR STOP CODE: ends all images.  */
-[[noreturn]] inline void
-error_stop (int code)
-{
-  _gfortran_caf_error_stop (code, false);
-}
 
 } // namespace caf
 

@@ -68,14 +68,17 @@ contains
     integer, intent(in) :: n, lo
     real(c_double), intent(out) :: a(lo:, :), b(lo:)
     integer :: i, j
+    real(c_double) :: off
     do j = 1, n
       do i = lo, ubound(a, 1)
         a(i, j) = 1.0_c_double / (1 + abs(i - j))
       end do
     end do
     do i = lo, ubound(a, 1)
-      a(i, i) = 2 * (sum(a(i, :)) - a(i, i))
-      b(i) = sum(a(i, :))
+      a(i, i) = 0           ! so that sum() adds the off-diagonal terms
+      off = sum(a(i, :))
+      a(i, i) = 2 * off
+      b(i) = off + a(i, i)
     end do
   end subroutine build_rows
 

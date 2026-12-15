@@ -29,12 +29,10 @@ row i) and b = A·(1, …, 1), so the exact solution is all ones. Rows are
 distributed in contiguous blocks; every image keeps a full copy of x.
 Each block of A is an nrows × n column-major array, in Fortran and in
 C++ alike, indexed by global row number (`a(lo:hi, n)` in Fortran, an
-accessor lambda `a (i, j)` in C++).
-In scenario 1 every image builds its own rows; in scenario 2 rank 0
-builds the system and scatters it with GASPI, as the guide does with
-MPI. Each
-iteration computes the image's block of the new x and sends it to all
-other images. Both programs stop when the largest change of any
+accessor lambda `a (i, j)` in C++). In scenario 1 every image builds
+its own rows; in scenario 2 rank 0 builds the system and scatters it
+with GASPI, as the guide does with MPI. Each iteration computes the
+image's block of the new x and sends it to all other images. Both programs stop when the largest change of any
 component is below 1e-12 (42 iterations for the default n = 480) and
 check that the error is below 1e-9.
 
@@ -103,8 +101,7 @@ iterations to a coarray procedure:
 
 `caf_runtime.h` is part of the example, not of libcaf_gaspi's API. It
 keeps the `_gfortran_caf_*` calls (the calls a gfortran main program
-makes itself) in one place: `caf::runtime`, `caf::this_image`,
-`caf::num_images` and `caf::error_stop`. Any runtime with gfortran's
+makes itself) in one class, `caf::runtime`. Any runtime with gfortran's
 coarray ABI can be linked instead; a runtime with another ABI (e.g.
 PRIF) needs only another version of this header.
 
@@ -163,8 +160,10 @@ cafrun -n 4 build/bin/jacobi_fortran_main      # optional argument: n
 cafrun -n 4 build/bin/jacobi_gaspi_main 1000
 ```
 
-Output (both programs):
+Output (`jacobi_fortran_main`, then `jacobi_gaspi_main`; the kernels
+round differently, so the last digit of the error may differ):
 
 ```
-n = 480, images = 4, iterations = 42, max error =  2.28E-13
+n = 480, images = 4, iterations = 42, max error =  2.29E-13
+n = 480, images = 4, iterations = 42, max error =  2.28e-13
 ```

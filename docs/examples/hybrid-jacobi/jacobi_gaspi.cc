@@ -14,6 +14,7 @@
 #include <GASPI_Ext.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -98,8 +99,8 @@ jacobi_gaspi (int n, int nrows, int offset, const double *ablock,
   const auto block = static_cast<gaspi_offset_t> (offset) * sizeof (double);
   int from = 0;
   int iteration = 0;
-  bool done = false;
-  while (!done && iteration < maxiter)
+  bool converged = false;
+  while (!converged && iteration < maxiter)
     {
       const int to = 1 - from;
       const double *const xold = buf[from];
@@ -115,7 +116,7 @@ jacobi_gaspi (int n, int nrows, int offset, const double *ablock,
           xnext[i] = d / a (i, i);
           change = std::fmax (change, std::fabs (xnext[i] - xold[i]));
         }
-      bool converged = change < tol;
+      converged = change < tol;
 
       /* Put our block into every other rank's copy of the new vector.
          Notification ID = sender's rank.  */
@@ -147,7 +148,6 @@ jacobi_gaspi (int n, int nrows, int offset, const double *ablock,
       /* No barrier: a rank can be at most one iteration ahead, since it
          needs our next notification to finish its own iteration, and
          by then we no longer read the buffer it writes to.  */
-      done = converged;
       from = to;
       ++iteration;
     }
@@ -163,5 +163,5 @@ jacobi_gaspi (int n, int nrows, int offset, const double *ablock,
 
   if (from != 0)
     std::memcpy (x, xnew, static_cast<std::size_t> (n) * sizeof (double));
-  return done ? iteration : -2;
+  return converged ? iteration : -2;
 }
