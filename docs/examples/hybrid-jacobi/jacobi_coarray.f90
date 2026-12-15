@@ -50,6 +50,9 @@ contains
       ! Flip-flop index: cur and nxt alternate between 1 and 2, so each
       ! iteration reads buf(:, cur) and writes buf(:, nxt).
       nxt = 3 - cur
+      ! Jacobi: x'(i) = (b(i) - sum over j /= i of a(i, j) x(j)) / a(i, i).
+      ! dot_product runs over the whole row, so the diagonal term is
+      ! added back.
       change = 0
       do i = lo, hi
         d = b(i) - dot_product(a(i, :), buf(:, cur)) + a(i, i) * buf(i, cur)
