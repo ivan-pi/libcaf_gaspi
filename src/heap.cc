@@ -51,8 +51,13 @@ first_fit blocks;
 
 char *heap_base = nullptr;
 
+namespace
+{
+
 /* Segments made by create_segment, for delete_segments.  */
 std::vector<gaspi_segment_id_t> created_segments;
+
+} // namespace
 
 [[nodiscard]] char *
 create_segment (gaspi_segment_id_t &id, std::size_t bytes,
