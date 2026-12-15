@@ -12,17 +12,16 @@
    Usage: cafrun -n N ./jacobi_gaspi_main [n]  */
 
 #include "caf_runtime.h"
+#include "cfi_view.h"
 
 #include <GASPI.h>
 #include <GASPI_Ext.h>
-#include <ISO_Fortran_binding.h>
 
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <type_traits>
 
 extern "C"
 {
@@ -49,65 +48,6 @@ extern "C"
 
 namespace
 {
-
-/* A Fortran array view of contiguous memory: a C descriptor
-   (ISO_Fortran_binding.h) for an assumed-shape dummy argument of type T
-   and rank RANK, which converts to CFI_cdesc_t *.  A trimmed-down
-   version of Fcpp::cdesc (https://github.com/ivan-pi/fcpp).  */
-template <typename T, int Rank> class view
-{
-  static_assert (Rank >= 1 && Rank <= CFI_MAX_RANK);
-
-public:
-  /* View the memory at BASE with EXTENTS, in Fortran order (the first
-     extent varies fastest).  */
-  template <typename... Extents> explicit view (T *base, Extents... extents)
-  {
-    static_assert (sizeof...(extents) == Rank,
-                   "one extent per dimension is required");
-    const CFI_index_t ext[Rank] = { static_cast<CFI_index_t> (extents)... };
-    if (CFI_establish (get (), base, CFI_attribute_other, type (), sizeof (T),
-                       Rank, ext)
-        != CFI_SUCCESS)
-      caf::error_stop (1);
-  }
-
-  /* A view stays in the scope that made it.  */
-  view (const view &) = delete;
-  view &operator= (const view &) = delete;
-  view (view &&) = delete;
-  view &operator= (view &&) = delete;
-  ~view () = default;
-
-  [[nodiscard]] CFI_cdesc_t *
-  get ()
-  {
-    return reinterpret_cast<CFI_cdesc_t *> (&desc_);
-  }
-  [[nodiscard]] const CFI_cdesc_t *
-  get () const
-  {
-    return reinterpret_cast<const CFI_cdesc_t *> (&desc_);
-  }
-  operator CFI_cdesc_t * () { return get (); }
-  operator const CFI_cdesc_t * () const { return get (); }
-
-private:
-  [[nodiscard]] static constexpr CFI_type_t
-  type ()
-  {
-    if constexpr (std::is_same_v<T, double>)
-      return CFI_type_double;
-    else if constexpr (std::is_same_v<T, float>)
-      return CFI_type_float;
-    else if constexpr (std::is_same_v<T, int>)
-      return CFI_type_int;
-    else
-      return CFI_type_other;
-  }
-
-  CFI_CDESC_T (Rank) desc_;
-};
 
 /* cafrun gives every job its own GPI-2 port range (CAF_GASPI_PORT, see
    src/init.cc), so that jobs on one host do not collide.  libcaf_gaspi
@@ -238,9 +178,9 @@ main (int argc, char **argv)
        (C descriptors) give it the shapes: the rows of A are its
        columns.  They live only in this scope, for this one call.  */
     {
-      const view<double, 2> av (a, n, nrows);
-      const view<double, 1> bv (b, nrows);
-      view<double, 1> xv (x, n);
+      const cfi::view<double, 2> av (a, n, nrows);
+      const cfi::view<double, 1> bv (b, nrows);
+      cfi::view<double, 1> xv (x, n);
       iters
           = jacobi_coarray (av, bv, xv, static_cast<int> (lo), maxiter, 1e-12);
     }

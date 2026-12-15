@@ -10,7 +10,7 @@ both directions:
 | Program | Main program | Iterations in | Files |
 |---|---|---|---|
 | `jacobi_fortran_main` | Fortran (coarrays) | GASPI, C++ | `fortran_main.f90`, `jacobi_gaspi.cc` |
-| `jacobi_gaspi_main` | C++ (GASPI) | coarrays, Fortran | `gaspi_main.cc`, `caf_runtime.h`, `jacobi_coarray.f90` |
+| `jacobi_gaspi_main` | C++ (GASPI) | coarrays, Fortran | `gaspi_main.cc`, `caf_runtime.h`, `cfi_view.h`, `jacobi_coarray.f90` |
 
 They are adapted from the MPI + GPI-2 Jacobi example in:
 
@@ -83,8 +83,8 @@ iterations to a coarray procedure:
   MPI in mixed mode. Inside, `jacobi_coarray` (`jacobi_coarray.f90`,
   standard Fortran 2018 with `BIND(C)`) works directly on the GASPI
   segment's memory. Its dummies are assumed-shape arrays, so the C++
-  side wraps A (rank 2), b and x in a small `view<T, Rank>` class
-  template (a trimmed-down `Fcpp::cdesc` from
+  side wraps A (rank 2), b and x in a small `cfi::view<T, Rank>` class
+  template (`cfi_view.h`, a trimmed-down `Fcpp::cdesc` from
   [fcpp](https://github.com/ivan-pi/fcpp)) that builds the C descriptor
   with `CFI_establish` (`ISO_Fortran_binding.h`) and converts to
   `CFI_cdesc_t *`. It puts its block into the other images' copy with
