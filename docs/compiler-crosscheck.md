@@ -271,7 +271,8 @@ applied. Everything passes: halo-exchange and index-map (including the
 pointer-component exchanges that crash libcaf_shmem), CloverLeaf, matcha,
 cofortran and MHD-3dmlw give results bit-identical to libcaf_gaspi; the
 41 CASUP tests, the Buddhabrot (`CO_SUM` check) and `mcpi` use random
-numbers and pass their checks. The only failures are the two tutorial programs hit by the
+numbers and pass their checks; the komahanb/coarray-fortran programs
+agree with libcaf_gaspi (CG converges in the same 401 iterations). The only failures are the two tutorial programs hit by the
 gfortran internal-WRITE bug
 ([`compiler-issues/gfortran-coindexed-internal-write.md`](compiler-issues/gfortran-coindexed-internal-write.md)).
 No new OpenCoarrays bug turned up. Under `ulimit -v 2G` Intel MPI cannot
