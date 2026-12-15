@@ -17,10 +17,11 @@ contains
   ! This image owns rows OFFSET + 1 .. OFFSET + SIZE(A, 1).  A and B
   ! are indexed by global row number: A(i, j) is matrix element (i, j),
   ! B(i) the right-hand side of row i.  X (the same on every image) is
-  ! the start vector and receives the result.  From C, A, B and X are C descriptors
-  ! (CFI_cdesc_t, ISO_Fortran_binding.h).  Must be called by all images
-  ! of the current team.  Returns the number of iterations, or -1 if
-  ! the iterations did not converge within MAXITER.
+  ! the start vector and receives the result.  From C, A, B and X are
+  ! C descriptors (CFI_cdesc_t, ISO_Fortran_binding.h).  Must be called
+  ! by all images of the current team.  Returns the number of
+  ! iterations, or -1 if the iterations did not converge within
+  ! MAXITER.
   integer(c_int) function jacobi_coarray(a, b, x, offset, maxiter, tol) &
       bind(c)
     integer(c_int), value :: offset, maxiter
