@@ -1,7 +1,7 @@
 ! SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
 !
 ! Scenario 2, coarray section: Jacobi iterations with coarrays, called
-! from a C program (c_main.c).  Standard Fortran 2018; nothing in here
+! from a C++ GASPI program (gaspi_main.cc).  Standard Fortran 2018; nothing in here
 ! is specific to libcaf_gaspi.
 module jacobi_coarray_m
   use, intrinsic :: iso_c_binding, only: c_int, c_double

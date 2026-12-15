@@ -69,9 +69,9 @@ extern "C" int
 jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
               double *x, double *xnew, int maxiter, double tol)
 {
-  gaspi_rank_t rank = 0;
+  gaspi_rank_t me = 0;
   gaspi_rank_t nranks = 0;
-  if (failed (gaspi_proc_rank (&rank), "gaspi_proc_rank")
+  if (failed (gaspi_proc_rank (&me), "gaspi_proc_rank")
       || failed (gaspi_proc_num (&nranks), "gaspi_proc_num"))
     return -1;
 
@@ -116,9 +116,9 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
          Notification ID = sender's rank.  */
       const gaspi_notification_t value = encode (iteration, converged);
       for (gaspi_rank_t dest = 0; dest < nranks; ++dest)
-        if (dest != rank
+        if (dest != me
             && failed (gaspi_write_notify (seg[to], block, dest, seg[to],
-                                           block, bytes, rank, value, queue,
+                                           block, bytes, me, value, queue,
                                            GASPI_BLOCK),
                        "gaspi_write_notify"))
           return -1;
@@ -140,7 +140,7 @@ jacobi_gaspi (int n, int nrows, int offset, const double *a, const double *b,
               std::fprintf (stderr,
                             "jacobi_gaspi: rank %d: iteration %u from rank "
                             "%d, expected %d\n",
-                            rank, (got >> 1) - 1, id, iteration);
+                            me, (got >> 1) - 1, id, iteration);
               return -1;
             }
           converged = converged && (got & 1U) != 0;

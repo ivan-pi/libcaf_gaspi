@@ -10,7 +10,7 @@ both directions:
 | Program | Main program | Iterations in | Files |
 |---|---|---|---|
 | `jacobi_fortran_main` | Fortran (coarrays) | GASPI, C++ | `fortran_main.f90`, `jacobi_gaspi.cc` |
-| `jacobi_c_main` | C | coarrays, Fortran | `c_main.c`, `jacobi_coarray.f90` |
+| `jacobi_gaspi_main` | C++ (GASPI) | coarrays, Fortran | `gaspi_main.cc`, `caf_runtime.h`, `jacobi_coarray.f90` |
 
 They are adapted from the MPI + GPI-2 Jacobi example in:
 
@@ -26,8 +26,10 @@ They are adapted from the MPI + GPI-2 Jacobi example in:
 A x = b with A symmetric and strictly diagonally dominant
 (a_ij = 1/(1+|i-j|), a_ii = twice the sum of the off-diagonal terms of
 row i) and b = A·(1, …, 1), so the exact solution is all ones. Rows are
-distributed in contiguous blocks; every image builds its own rows (the
-guide scatters them from rank 0) and keeps a full copy of x. Each
+distributed in contiguous blocks; every image keeps a full copy of x.
+In scenario 1 every image builds its own rows; in scenario 2 rank 0
+builds the system and scatters it with GASPI, as the guide does with
+MPI. Each
 iteration computes the image's block of the new x and sends it to all
 other images. Both programs stop when the largest change of any
 component is below 1e-12 (42 iterations for the default n = 480) and
@@ -59,17 +61,43 @@ function `jacobi_gaspi` through `BIND(C)`, and checks the result with
 - **Clean-up.** `gaspi_wait` on the queue, then delete the queue and
   the segments (local operations; no peer writes any more).
 
-## Scenario 2: C main program, coarray section
+## Scenario 2: GASPI main program, coarray section
 
-`c_main.c` brackets its work with `_gfortran_caf_init` and
-`_gfortran_caf_finalize`, the calls a gfortran main program makes
-itself, and uses `_gfortran_caf_this_image` / `_gfortran_caf_num_images`
-for its rank. In between it calls `jacobi_coarray` (`jacobi_coarray.f90`,
-standard Fortran 2018 with `BIND(C)`). The coarray version puts its block
-into the other images' copy with a coindexed assignment, then
-`SYNC ALL` and `CO_MAX` of the local change. A two-column coarray
-`buf(n, 2)[*]` provides the double buffering, so one `SYNC ALL` per
-iteration is enough.
+`gaspi_main.cc` is a GASPI program in C++ that hands the iterations to a
+coarray procedure:
+
+- **Start-up.** Creating a `caf::runtime` object (`caf_runtime.h`) as
+  the first statement of `main` takes the place of `gaspi_proc_init`,
+  just as `MPI_Init` comes before `gaspi_proc_init` in the guide. It
+  calls `_gfortran_caf_init`, which starts the coarray runtime and
+  GASPI.
+  From then on the program uses GASPI as usual: `gaspi_proc_rank`,
+  `gaspi_proc_num`, its own segment and queue.
+- **Distribution (GASPI).** Rank 0 builds the whole system in its
+  segment and sends every other rank its rows of A, their right-hand
+  sides and the start vector with one `gaspi_write_list_notify` (the
+  guide's `MPI_Scatterv` and `MPI_Bcast`). The other ranks wait for that
+  notification. Segment sizes differ per rank (rank 0 holds everything).
+- **Iterations (coarrays).** `jacobi_coarray` (`jacobi_coarray.f90`,
+  standard Fortran 2018 with `BIND(C)`) works directly on the segment's
+  memory. It puts its block into the other images' copy with a
+  coindexed assignment, then runs `SYNC ALL` and `CO_MAX` of the local
+  change. A two-column coarray `buf(n, 2)[*]` provides the double
+  buffering, so one `SYNC ALL` per iteration is enough.
+- **Check (GASPI).** `gaspi_allreduce` (`GASPI_OP_MAX`) of the error on
+  each rank's rows.
+- **Shutdown.** The destructor of `caf::runtime`, which runs last at
+  the end of `main` (on every return path), takes the place of
+  `gaspi_proc_term`. It calls `_gfortran_caf_finalize`, which waits for
+  all images, like the end of a Fortran main program, and terminates
+  GASPI.
+
+`caf_runtime.h` is part of the example, not of libcaf_gaspi's API. It
+keeps the `_gfortran_caf_*` calls (the calls a gfortran main program
+makes itself) in one place: `caf::runtime`, `caf::this_image`,
+`caf::num_images` and `caf::error_stop`. Any runtime with gfortran's
+coarray ABI can be linked instead; a runtime with another ABI (e.g.
+PRIF) needs only another version of this header.
 
 A gfortran main program also calls `_gfortran_set_args` and
 `_gfortran_set_options` (libgfortran, not the coarray ABI). The example
@@ -111,7 +139,7 @@ and run by `ctest -L example`. By hand, after installing libcaf_gaspi:
 
 ```bash
 cafrun -n 4 build/bin/jacobi_fortran_main      # optional argument: n
-cafrun -n 4 build/bin/jacobi_c_main 1000
+cafrun -n 4 build/bin/jacobi_gaspi_main 1000
 ```
 
 Output (both programs):

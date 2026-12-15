@@ -15,16 +15,19 @@ target_link_libraries(jacobi_fortran_main PRIVATE caf_gaspi
 set_target_properties(jacobi_fortran_main PROPERTIES
   LINKER_LANGUAGE Fortran)
 
-# Scenario 2: C main program, coarray kernel in Fortran.
-add_executable(jacobi_c_main c_main.c jacobi_coarray.f90)
-target_compile_options(jacobi_c_main PRIVATE
+# Scenario 2: GASPI main program in C++, coarray kernel in Fortran.
+add_executable(jacobi_gaspi_main gaspi_main.cc jacobi_coarray.f90)
+target_compile_options(jacobi_gaspi_main PRIVATE
   $<$<COMPILE_LANGUAGE:Fortran>:-fcoarray=lib>)
-target_link_libraries(jacobi_c_main PRIVATE caf_gaspi m)
-set_target_properties(jacobi_c_main PROPERTIES
+target_include_directories(jacobi_gaspi_main SYSTEM PRIVATE
+  ${GPI2_INCLUDE_DIRS})
+target_link_libraries(jacobi_gaspi_main PRIVATE caf_gaspi
+  ${GPI2_LIBRARY_SELECTED} m)
+set_target_properties(jacobi_gaspi_main PROPERTIES
   LINKER_LANGUAGE Fortran
   Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/mod)
 
-foreach(prog IN ITEMS jacobi_fortran_main jacobi_c_main)
+foreach(prog IN ITEMS jacobi_fortran_main jacobi_gaspi_main)
   foreach(n IN LISTS CAF_TEST_IMAGES)
     add_test(NAME example.${prog}.np${n}
       COMMAND ${CAFRUN} -n ${n} $<TARGET_FILE:${prog}>)
