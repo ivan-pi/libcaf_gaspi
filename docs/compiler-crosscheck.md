@@ -160,6 +160,9 @@ on one 8-core machine (2026-12-14):
 | [coarray-tutorial](https://github.com/tkoenig1/coarray-tutorial) 0380f1a (the 20 example programs in `tutorial.md`) | 1-4, 8 images | 2 FAIL (gfortran bug); LOCK example race (tutorial bug) | PASS | 2 FAIL (ifx bug); LOCK example race (tutorial bug) | PASS |
 | [CloverLeaf_CAF_buffers](https://github.com/UK-MAC/CloverLeaf_CAF_buffers) f691407 (96x96 and 960x960 `bm_short` decks, final field summary compared) | 1-4 images | PASS after app fixes and a gfortran ICE workaround (bit-identical to libcaf_shmem) | PASS (same) | PASS (same) | PASS (same) |
 | [matcha](https://github.com/BerkeleyLab/matcha) 98a670d (fpm; test suite, `matcha`, `diffusion`, `heat-equation`) | 1, 2, 4 images | PASS after app fixes and a gfortran workaround | PASS (same) | PASS | 1 test FAIL, crash on 4 images (not investigated) |
+| [cofortran](https://github.com/takuya4880/cofortran) 34421cd (2-D MHD, 120x80 cells to t = 5; final fields compared on the global grid) | 1x1, 2x1, 2x2 images | PASS after a race fix (bit-identical across decompositions and to libcaf_shmem) | PASS (same) | PASS (agrees to 3e-12) with OpenMP off (ifx ICE) | PASS (agrees to 3e-12) |
+| [MHD-3dmlw](https://github.com/takuya4880/MHD-3dmlw) c31fdb8 (3-D MHD, 48x12x48 cells to t = 1) | 1x1x1, 2x1x1, 1x2x1, 1x1x2 images | PASS (bit-identical across decompositions and to libcaf_shmem) | PASS (same) | PASS (agrees to 7e-12) | does not compile (NAG bug) |
+| CASUP 5 (Cellular Automata library for SUPercomputers; library without its MPI, HDF5 and NetCDF modules; 41 of its tests that need none of them, boxes cut to at most 64^3 cells per image) | 1, 2, 4 images | PASS after gfortran ICE workarounds | PASS | PASS after an app race fix (hung before) | PASS after app fixes |
 | University of Bristol coarray course 1.8 (BSD-3-Clause; the 18 solution and complete example programs, Laplace and edge solvers compared bit for bit with the serial result, 200 iterations, pi series to 2^24) | 1, 2, 4 images | PASS | `8term` hangs from 2 images ([report](compiler-issues/gfortran-shmem-stop-end-program-hang.md)) | PASS | PASS |
 
 The Bristol course solution for CO_REDUCE uses the pre-standard keyword
@@ -222,6 +225,54 @@ it, so results depended on timing and differed between runtimes; with the
 fix gfortran with both libraries, ifx and NAG agree), and for NAG an
 `impure` on an elemental function that passes an `INTENT(IN)` dummy to
 `C_LOC` (C1599).
+
+cofortran has a data race in its boundary exchange: `periodicbc`
+copies whole columns of the x neighbours, including their corner ghost
+cells, while those neighbours are still filling them (physical boundary
+conditions and the z exchange), so results changed from run to run with
+gfortran (both libraries) and NAG, by up to 1e-3 relative. Two `SYNC ALL`
+(after the physical boundary conditions and between the x and z
+exchanges) make every decomposition bit-identical. It also calls
+`omp_set_num_threads` unconditionally (now `!$`-guarded, so it builds
+without OpenMP). ifx ICEs on `detdt.f90` with `-qopenmp`
+([`compiler-issues/ifx-openmp-workshare-coindexed-ice.md`](compiler-issues/ifx-openmp-workshare-coindexed-ice.md)).
+
+MHD-3dmlw calls the nonstandard `SYSTEM` (now `EXECUTE_COMMAND_LINE`).
+On grids much coarser than intended (24x8x24) the solution becomes NaN
+after a few steps and the time loop never ends, since `t > tend` is
+never true for NaN. NAG cannot compile it
+([`compiler-issues/nagfor-coarray-component-scalar-assign.md`](compiler-issues/nagfor-coarray-component-scalar-assign.md)).
+Under `ulimit -v 2G`, libcaf_shmem crashes at start-up
+([`compiler-issues/gfortran-shmem-mmap-failed.md`](compiler-issues/gfortran-shmem-mmap-failed.md))
+and ifx (Intel MPI) hangs; libcaf_gaspi runs.
+
+CASUP 5 hit a gfortran ICE in three places
+([`compiler-issues/gfortran-alloc-coarray-dummy-section-ice.md`](compiler-issues/gfortran-alloc-coarray-dummy-section-ice.md)),
+worked around with local copies; for NAG it needed `IEEE_IS_NAN` instead
+of the nonstandard `ISNAN` and `EXECUTE_COMMAND_LINE` instead of `SYSTEM`
+in the tests. `cgca_redand` (logical AND across images) has a data race:
+every image reads `z[1]` after the final `SYNC ALL`, while image 1 may
+already overwrite it in the next call. In `cgca_sld2` some images then
+saw the next iteration's result and left the loop, and ifx hung in the
+coarray deallocation; one `SYNC ALL` after the read fixes it. `testABU`
+has a format with `I0` for a real value. The tests skipped are the
+Ising tests (they need CASUP's MPI halo module) and `testABK` (CrayPat
+calls). The solidification and cleavage runs use random numbers,
+so they were checked by their own consistency checks and by the final
+state (a single nucleus leaves every cell in grain 1).
+
+All applications above were also run with gfortran 16.2 + OpenCoarrays
+2.11.0 (`libcaf_mpi` on Intel MPI 2021.11, shared-memory transport), on 1
+to 4 images (coarray-collectives up to 8), with the application fixes
+applied. Everything passes: halo-exchange and index-map (including the
+pointer-component exchanges that crash libcaf_shmem), CloverLeaf, matcha,
+cofortran and MHD-3dmlw give results bit-identical to libcaf_gaspi; the
+41 CASUP tests, the Buddhabrot (`CO_SUM` check) and `mcpi` use random
+numbers and pass their checks. The only failures are the two tutorial programs hit by the
+gfortran internal-WRITE bug
+([`compiler-issues/gfortran-coindexed-internal-write.md`](compiler-issues/gfortran-coindexed-internal-write.md)).
+No new OpenCoarrays bug turned up. Under `ulimit -v 2G` Intel MPI cannot
+start, so those runs went without the limit.
 
 The installed `libcaf_gaspi.so` had no RUNPATH to GPI-2, so programs
 built with the installed `caf` failed to start unless `LD_LIBRARY_PATH`
