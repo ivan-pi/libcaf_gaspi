@@ -14,34 +14,33 @@ contains
   ! Solve A x = b with at most MAXITER Jacobi iterations, until the
   ! largest change of any component is below TOL.
   !
-  ! This image owns rows OFFSET + 1 .. OFFSET + SIZE(A, 2): column k of
-  ! A is row OFFSET + k (so C passes the rows row by row), B holds their
-  ! right-hand sides.  X (the same on every image) is the start vector
+  ! This image owns rows OFFSET + 1 .. OFFSET + SIZE(A, 2).  A and B
+  ! are indexed by global row number: column i of A is row i (so C
+  ! passes the rows row by row), B(i) its right-hand side.  X (the same on every image) is the start vector
   ! and receives the result.  From C, A, B and X are C descriptors
   ! (CFI_cdesc_t, ISO_Fortran_binding.h).  Must be called by all images
   ! of the current team.  Returns the number of iterations, or -1 if
   ! the iterations did not converge within MAXITER.
   integer(c_int) function jacobi_coarray(a, b, x, offset, maxiter, tol) &
       bind(c)
-    real(c_double), intent(in) :: a(:, :), b(:)
-    real(c_double), intent(inout) :: x(:)
     integer(c_int), value :: offset, maxiter
+    real(c_double), intent(in) :: a(:, offset + 1:), b(offset + 1:)
+    real(c_double), intent(inout) :: x(:)
     real(c_double), value :: tol
 
     ! Two copies of the vector on every image: read one, write the
     ! other, then swap (the two GASPI segments of the original).
     real(c_double), allocatable :: buf(:, :)[:]
     real(c_double) :: change, d
-    integer :: n, nrows, me, np, img, cur, nxt, it, i, k, lo, hi
+    integer :: n, me, np, img, cur, nxt, it, i, lo, hi
 
     n = size(x)
-    nrows = size(a, 2)
-    if (size(a, 1) /= n .or. size(b) /= nrows) &
+    lo = lbound(a, 2)
+    hi = ubound(a, 2)
+    if (size(a, 1) /= n .or. ubound(b, 1) /= hi) &
         error stop 'jacobi_coarray: shape mismatch'
     me = this_image()
     np = num_images()
-    lo = offset + 1
-    hi = offset + nrows
     allocate (buf(n, 2)[*])   ! synchronises all images
     buf(:, 1) = x
     cur = 1
@@ -51,10 +50,9 @@ contains
       ! Flip-flop index: cur and nxt alternate between 1 and 2, so each
       ! iteration reads buf(:, cur) and writes buf(:, nxt).
       nxt = 3 - cur
-      do k = 1, nrows
-        i = offset + k
-        d = b(k) - dot_product(a(:, k), buf(:, cur)) + a(i, k) * buf(i, cur)
-        buf(i, nxt) = d / a(i, k)
+      do i = lo, hi
+        d = b(i) - dot_product(a(:, i), buf(:, cur)) + a(i, i) * buf(i, cur)
+        buf(i, nxt) = d / a(i, i)
       end do
       change = maxval(abs(buf(lo:hi, nxt) - buf(lo:hi, cur)))
 

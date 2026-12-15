@@ -38,12 +38,13 @@ program jacobi_fortran_main
   np = num_images()
   if (n < np) error stop 'n must be at least the number of images'
 
-  ! Block row distribution.  Column k of A holds row lo + k - 1 of the
-  ! matrix, which C sees as an NROWS x N row-major array.
+  ! Block row distribution.  A and b are indexed by global row number:
+  ! column i of A holds row i of the matrix, which C sees as an
+  ! NROWS x N row-major array.
   lo = (me - 1) * n / np + 1
   hi = me * n / np
   nrows = hi - lo + 1
-  allocate (a(n, nrows), b(nrows), x(n), xnew(n))
+  allocate (a(n, lo:hi), b(lo:hi), x(n), xnew(n))
   call build_rows(n, lo, a, b)
 
   ! The start vector comes from image 1 (MPI_Bcast in the original).
@@ -62,19 +63,18 @@ program jacobi_fortran_main
 
 contains
 
-  ! Rows LO .. LO + SIZE(A, 2) - 1 of a symmetric, strictly diagonally
+  ! Rows LO .. UBOUND(A, 2) of a symmetric, strictly diagonally
   ! dominant matrix, and b = A * (1, ..., 1).
   subroutine build_rows(n, lo, a, b)
     integer, intent(in) :: n, lo
-    real(c_double), intent(out) :: a(:, :), b(:)
-    integer :: i, j, k
-    do k = 1, size(a, 2)
-      i = lo + k - 1
+    real(c_double), intent(out) :: a(:, lo:), b(lo:)
+    integer :: i, j
+    do i = lo, ubound(a, 2)
       do j = 1, n
-        a(j, k) = 1.0_c_double / (1 + abs(i - j))
+        a(j, i) = 1.0_c_double / (1 + abs(i - j))
       end do
-      a(i, k) = 2 * (sum(a(:, k)) - a(i, k))
-      b(k) = sum(a(:, k))
+      a(i, i) = 2 * (sum(a(:, i)) - a(i, i))
+      b(i) = sum(a(:, i))
     end do
   end subroutine build_rows
 
