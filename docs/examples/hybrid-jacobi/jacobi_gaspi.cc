@@ -52,9 +52,8 @@ encode (int iteration, bool converged)
 
    This rank owns rows OFFSET .. OFFSET + NROWS - 1 (0-based): AROWS
    holds them row by row (NROWS x N), B their right-hand sides.  X (N
-   values,
-   the same on every rank) is the start vector and receives the result;
-   XNEW is N values of work space.  Must be called by all ranks of
+   values, the same on every rank) is the start vector and receives the
+   result; XNEW is N values of work space.  Must be called by all ranks of
    GASPI_GROUP_ALL, i.e. all images of the initial team.
 
    Returns the number of iterations, -1 if a GASPI call failed, or -2
