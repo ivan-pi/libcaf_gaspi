@@ -178,9 +178,9 @@ main (int argc, char **argv)
        (C descriptors) give it the shapes: the rows of A are its
        columns.  They live only in this scope, for this one call.  */
     {
-      const cfi::view<double, 2> av (a, n, nrows);
-      const cfi::view<double, 1> bv (b, nrows);
-      cfi::view<double, 1> xv (x, n);
+      const cfi::view av (a, n, nrows);
+      const cfi::view bv (b, nrows);
+      cfi::view xv (x, n);
       iters
           = jacobi_coarray (av, bv, xv, static_cast<int> (lo), maxiter, 1e-12);
     }

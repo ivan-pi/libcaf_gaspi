@@ -3,7 +3,7 @@
    SPDX-License-Identifier: GPL-3.0-or-later WITH GCC-exception-3.1
 
      double *x = ...;                    // n contiguous values
-     cfi::view<double, 1> xv (x, n);     // real(c_double) :: x(:)
+     cfi::view xv (x, n);                // real(c_double) :: x(:)
      fortran_procedure (xv);             // takes CFI_cdesc_t *
 
    The extents are given in Fortran order (the first varies fastest), so
@@ -74,14 +74,21 @@ private:
       return CFI_type_double;
     else if constexpr (std::is_same_v<T, float>)
       return CFI_type_float;
-    else if constexpr (std::is_same_v<T, int>)
-      return CFI_type_int;
     else
-      return CFI_type_other;
+      {
+        static_assert (std::is_same_v<T, int>,
+                       "cfi::view supports double, float and int");
+        return CFI_type_int;
+      }
   }
 
   CFI_CDESC_T (Rank) desc_;
 };
+
+/* Deduce T from the pointer and RANK from the number of extents:
+   cfi::view av (a, n, m) is a cfi::view<double, 2> for double *a.  */
+template <typename T, typename... Extents>
+view (T *, Extents...) -> view<T, static_cast<int> (sizeof...(Extents))>;
 
 } // namespace cfi
 

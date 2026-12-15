@@ -87,7 +87,8 @@ iterations to a coarray procedure:
   template (`cfi_view.h`, a trimmed-down `Fcpp::cdesc` from
   [fcpp](https://github.com/ivan-pi/fcpp)) that builds the C descriptor
   with `CFI_establish` (`ISO_Fortran_binding.h`) and converts to
-  `CFI_cdesc_t *`. It puts its block into the other images' copy with
+  `CFI_cdesc_t *`. A deduction guide takes the type from the pointer
+  and the rank from the number of extents: `cfi::view av (a, n, nrows)`. It puts its block into the other images' copy with
   a coindexed assignment, then runs `SYNC ALL` and `CO_MAX` of the local change. A two-column
   coarray `buf(n, 2)[*]` provides the double buffering, so one
   `SYNC ALL` per iteration is enough.
