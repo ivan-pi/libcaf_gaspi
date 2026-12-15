@@ -164,6 +164,7 @@ on one 8-core machine (2026-12-14):
 | [MHD-3dmlw](https://github.com/takuya4880/MHD-3dmlw) c31fdb8 (3-D MHD, 48x12x48 cells to t = 1) | 1x1x1, 2x1x1, 1x2x1, 1x1x2 images | PASS (bit-identical across decompositions and to libcaf_shmem) | PASS (same) | PASS (agrees to 7e-12) | does not compile (NAG bug) |
 | CASUP 5 (Cellular Automata library for SUPercomputers; library without its MPI, HDF5 and NetCDF modules; 41 of its tests that need none of them, boxes cut to at most 64^3 cells per image) | 1, 2, 4 images | PASS after gfortran ICE workarounds | PASS | PASS after an app race fix (hung before) | PASS after app fixes |
 | University of Bristol coarray course 1.8 (BSD-3-Clause; the 18 solution and complete example programs, Laplace and edge solvers compared bit for bit with the serial result, 200 iterations, pi series to 2^24) | 1, 2, 4 images | PASS | `8term` hangs from 2 images ([report](compiler-issues/gfortran-shmem-stop-end-program-hang.md)) | PASS | PASS |
+| [komahanb/coarray-fortran](https://github.com/komahanb/coarray-fortran) 813e766 (6 programs: norm, mat-vec, CG on a 400-point Poisson system, small tests; sizes reduced from up to 5 GB per image) | 1, 2, 4 images | PASS after app fixes and a gfortran ICE workaround | PASS (same) | PASS (same) | PASS (same, `-kind=byte`) |
 
 The Bristol course solution for CO_REDUCE uses the pre-standard keyword
 `operator=`; with the Fortran 2018 name `operation=` it passes
@@ -171,6 +172,16 @@ everywhere. The course programs also pass with gfortran + OpenCoarrays
 2.11.0. Running them showed that ifx exits with status 0 after a
 run-time error in a coarray program
 ([report](compiler-issues/ifx-runtime-error-exit-status.md)).
+
+komahanb/coarray-fortran needed these application fixes: the CG driver
+reads the matrix from image 1 before image 1 has assembled it (its
+`sync all` is commented out; with 2 or more images every compiler gives
+NaN), and so does the small `test.f90`; `reduce.f90` uses the
+pre-standard `operator=` keyword of CO_REDUCE and never defines its
+function result; and a generic interface lists a type name as a module
+procedure ([gfortran accepts it](compiler-issues/gfortran-module-procedure-type-name.md),
+ifx and NAG reject it). The CG driver also needed its coarrays moved
+out of a BLOCK ([gfortran ICE](compiler-issues/gfortran-block-coarray-coindex-ice.md)).
 
 The libcaf_shmem failures are
 [`compiler-issues/gfortran-shmem-pointer-component.md`](compiler-issues/gfortran-shmem-pointer-component.md):
@@ -268,7 +279,8 @@ applied. Everything passes: halo-exchange and index-map (including the
 pointer-component exchanges that crash libcaf_shmem), CloverLeaf, matcha,
 cofortran and MHD-3dmlw give results bit-identical to libcaf_gaspi; the
 41 CASUP tests, the Buddhabrot (`CO_SUM` check) and `mcpi` use random
-numbers and pass their checks. The only failures are the two tutorial programs hit by the
+numbers and pass their checks; the komahanb/coarray-fortran programs
+agree with libcaf_gaspi (CG converges in the same 401 iterations). The only failures are the two tutorial programs hit by the
 gfortran internal-WRITE bug
 ([`compiler-issues/gfortran-coindexed-internal-write.md`](compiler-issues/gfortran-coindexed-internal-write.md)).
 No new OpenCoarrays bug turned up. Under `ulimit -v 2G` Intel MPI cannot
