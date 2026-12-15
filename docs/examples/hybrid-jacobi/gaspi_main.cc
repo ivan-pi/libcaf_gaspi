@@ -81,13 +81,6 @@ rows_of (int r, int n, int np)
   return { r * n / np, (r + 1) * n / np - r * n / np };
 }
 
-/* Size in bytes of K doubles, for segment sizes and offsets.  */
-[[nodiscard]] constexpr gaspi_size_t
-doubles (int k)
-{
-  return static_cast<gaspi_size_t> (k) * sizeof (double);
-}
-
 /* Rows LO .. LO + NROWS - 1 (0-based) of a symmetric, strictly
    diagonally dominant matrix, as an NROWS x N column-major block
    ABLOCK, and their right-hand sides B = A * (1, ..., 1).  */
@@ -150,8 +143,12 @@ main (int argc, char **argv)
      ranks one after another, so its own block comes first and the
      block of rank r starts at element LO (r) * N.  */
   const int local_rows = me == 0 ? n : nrows;
+  constexpr gaspi_size_t d = sizeof (double);
+  const gaspi_size_t a_bytes = d * local_rows * n;
+  const gaspi_size_t b_bytes = d * local_rows;
+  const gaspi_size_t x_bytes = d * n;
   constexpr gaspi_segment_id_t seg = 0;
-  CHECK (gaspi_segment_create (seg, doubles (local_rows * n + local_rows + n),
+  CHECK (gaspi_segment_create (seg, a_bytes + b_bytes + x_bytes,
                                GASPI_GROUP_ALL, GASPI_BLOCK,
                                GASPI_MEM_UNINITIALIZED));
   gaspi_pointer_t base = nullptr;
@@ -171,13 +168,16 @@ main (int argc, char **argv)
           build_rows (n, rlo, rrows, a + std::ptrdiff_t{ rlo } * n, b + rlo);
           if (r == 0)
             continue;
+          /* Rank r's block of A, its right-hand sides and the start
+             vector: byte offsets in our segment (from) and in rank r's
+             (to), and sizes in bytes.  */
+          const gaspi_size_t block_bytes = d * rrows * n;
+          const gaspi_size_t rhs_bytes = d * rrows;
           gaspi_segment_id_t segs[3] = { seg, seg, seg };
-          gaspi_offset_t from[3] = { doubles (rlo * n), doubles (n * n + rlo),
-                                     doubles (n * n + n) };
-          gaspi_offset_t to[3]
-              = { 0, doubles (rrows * n), doubles (rrows * n + rrows) };
-          gaspi_size_t size[3]
-              = { doubles (rrows * n), doubles (rrows), doubles (n) };
+          gaspi_offset_t from[3]
+              = { d * rlo * n, a_bytes + d * rlo, a_bytes + b_bytes };
+          gaspi_offset_t to[3] = { 0, block_bytes, block_bytes + rhs_bytes };
+          gaspi_size_t size[3] = { block_bytes, rhs_bytes, x_bytes };
           CHECK (gaspi_write_list_notify (
               3, segs, from, static_cast<gaspi_rank_t> (r), segs, to, size,
               seg, 0, 1, queue, GASPI_BLOCK));
