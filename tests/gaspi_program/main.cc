@@ -44,7 +44,9 @@ main (int argc, char **argv)
 {
   const int mode = argc > 1 ? std::stoi (argv[1]) : 0;
 
-  CHECK (static_cast<gaspi_return_t> (caf_gaspi_configure ()));
+  /* An int that holds a gaspi_return_t (libcaf_gaspi.h).  */
+  const auto configured = static_cast<gaspi_return_t> (caf_gaspi_configure ());
+  CHECK (configured);
   CHECK (gaspi_proc_init (GASPI_BLOCK));
   gaspi_rank_t rank = 0;
   CHECK (gaspi_proc_rank (&rank));

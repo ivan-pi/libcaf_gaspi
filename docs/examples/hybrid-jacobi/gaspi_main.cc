@@ -101,8 +101,11 @@ int
 main (int argc, char **argv)
 {
   /* cafrun's port range for this job, so that jobs on one host do not
-     collide (libcaf_gaspi.h).  */
-  CHECK (static_cast<gaspi_return_t> (caf_gaspi_configure ()));
+     collide (libcaf_gaspi.h).  caf_gaspi_configure returns a
+     gaspi_return_t as int, so that its header (and Fortran) need not
+     know GASPI's types; cast it back for CHECK.  */
+  const auto configured = static_cast<gaspi_return_t> (caf_gaspi_configure ());
+  CHECK (configured);
   CHECK (gaspi_proc_init (GASPI_BLOCK));
 
   gaspi_rank_t rank = 0;
