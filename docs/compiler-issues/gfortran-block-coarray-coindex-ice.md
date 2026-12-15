@@ -31,9 +31,8 @@ A coindexed reference to an allocatable coarray declared in a BLOCK
 construct crashes the compiler when a subscript (or a section bound)
 is not a constant: `a(m)[1]` and `a(m:m+1)[1]` fail, while `a(1:2)[1]`
 compiles. The same declarations in the specification part of the
-program or of a subroutine compile. The ICE on sections of allocatable coarray dummies
-(`gfortran-alloc-coarray-dummy-section-ice`, PR #22) is related but has
-a different trigger and crash site.
+program or of a subroutine compile. The ICE on [sections of allocatable coarray dummies](gfortran-alloc-coarray-dummy-section-ice.md)
+is related but has a different trigger and crash site.
 
 **Workaround:** declare the coarray in the enclosing scoping unit
 instead of the BLOCK.
