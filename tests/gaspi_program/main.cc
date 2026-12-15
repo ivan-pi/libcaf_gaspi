@@ -13,6 +13,7 @@
 
 #include <GASPI.h>
 #include <GASPI_Ext.h>
+#include <libcaf_gaspi.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -43,17 +44,9 @@ main (int argc, char **argv)
 {
   const int mode = argc > 1 ? std::stoi (argv[1]) : 0;
 
-  /* cafrun's port range, as libcaf_gaspi would apply it.  */
-  if (const char *port = std::getenv ("CAF_GASPI_PORT"); port != nullptr)
-    {
-      const auto base
-          = static_cast<gaspi_uint> (std::strtoul (port, nullptr, 10));
-      gaspi_config_t config;
-      CHECK (gaspi_config_get (&config));
-      config.sn_port = base;
-      config.dev_config.params.tcp.port = base + 768;
-      CHECK (gaspi_config_set (config));
-    }
+  /* An int that holds a gaspi_return_t (libcaf_gaspi.h).  */
+  const auto configured = static_cast<gaspi_return_t> (caf_gaspi_configure ());
+  CHECK (configured);
   CHECK (gaspi_proc_init (GASPI_BLOCK));
   gaspi_rank_t rank = 0;
   CHECK (gaspi_proc_rank (&rank));

@@ -47,12 +47,14 @@ see the files COPYING and COPYING.RUNTIME respectively.  If not, see
 #include <vector>
 
 /* The library is built with hidden visibility; only the ABI entry
-   points declared in libcaf.h are exported.  */
+   points declared in libcaf.h and the functions for GASPI programs in
+   libcaf_gaspi.h are exported.  */
 #pragma GCC visibility push(default)
 extern "C"
 {
 #include "libcaf.h"
 }
+#include "libcaf_gaspi.h"
 #pragma GCC visibility pop
 
 namespace caf_gaspi

@@ -162,3 +162,21 @@ foreach(mode_exit IN ITEMS 0:0 1:0 2:7 3:1 4:0)
 endforeach()
 set_tests_properties(gaspi_program.mode0.np2 gaspi_program.mode0.np4
   PROPERTIES PASS_REGULAR_EXPRESSION "gaspi_program: ok")
+
+# The same from a Fortran main program, which calls caf_gaspi_configure
+# (libcaf_gaspi.h) and starts the coarray runtime itself.
+add_executable(gaspi_program_fortran gaspi_program/fortran_main.f90
+  gaspi_program/coarray_part.f90)
+set_source_files_properties(gaspi_program/coarray_part.f90
+  PROPERTIES COMPILE_OPTIONS -fcoarray=lib)
+target_link_libraries(gaspi_program_fortran PRIVATE caf_gaspi
+  ${GPI2_LIBRARY_SELECTED})
+set_target_properties(gaspi_program_fortran PROPERTIES
+  Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/gaspi_program_f_mod)
+foreach(n IN ITEMS 2 4)
+  add_test(NAME gaspi_program_fortran.np${n}
+    COMMAND ${CAFRUN} -n ${n} $<TARGET_FILE:gaspi_program_fortran>)
+  set_tests_properties(gaspi_program_fortran.np${n} PROPERTIES TIMEOUT 60
+    PROCESSORS ${n} LABELS "gaspi;np${n}"
+    PASS_REGULAR_EXPRESSION "gaspi_program_fortran: ok")
+endforeach()

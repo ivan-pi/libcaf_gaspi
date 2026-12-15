@@ -68,10 +68,10 @@ function `jacobi_gaspi` through `BIND(C)`, and checks the result with
 iterations to a coarray procedure:
 
 - **Start-up.** `gaspi_proc_init`, `gaspi_proc_rank`, `gaspi_proc_num`;
-  one segment (ID 0) and queue 0, as in any GASPI program. Under
-  `cafrun` it first applies the job's port range from `CAF_GASPI_PORT`,
-  as libcaf_gaspi does when it initialises GASPI itself, so that
-  several jobs can share a host.
+  one segment (ID 0) and queue 0, as in any GASPI program. Before
+  `gaspi_proc_init` it calls `caf_gaspi_configure` (`libcaf_gaspi.h`,
+  callable from C and Fortran), which applies the port range that
+  `cafrun` chose for the job, so that several jobs can share a host.
 - **Distribution (GASPI).** Rank 0 builds the whole system in its
   segment, as the column-major blocks of all ranks one after another,
   and sends every other rank its block of A, the right-hand sides and
