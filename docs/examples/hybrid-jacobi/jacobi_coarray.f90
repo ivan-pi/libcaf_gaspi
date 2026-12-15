@@ -47,6 +47,8 @@ contains
 
     jacobi_coarray = maxiter
     do it = 1, maxiter
+      ! Flip-flop index: cur and nxt alternate between 1 and 2, so each
+      ! iteration reads buf(:, cur) and writes buf(:, nxt).
       nxt = 3 - cur
       do k = 1, nrows
         i = offset + k
