@@ -111,6 +111,9 @@ jobs:
 
       - name: Check libcaf.h against GCC master
         run: |
+          # Leave out our own note on the vendored copy, then compare.
+          sed '/^\/\* Vendored unchanged/,/^$/d' include/libcaf.h \
+            > /tmp/ours.h
           sed 's|#include "libgfortran.h"|#include "gfc_descriptor.h"|' \
             $HOME/gcc-src/libgfortran/caf/libcaf.h > /tmp/libcaf.h
-          diff -u include/libcaf.h /tmp/libcaf.h
+          diff -u /tmp/ours.h /tmp/libcaf.h
